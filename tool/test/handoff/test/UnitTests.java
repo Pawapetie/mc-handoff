@@ -189,6 +189,10 @@ public final class UnitTests {
         check(ServerLog.DONE.matcher("[Server thread/INFO]: Done (3,5s)! For help").find(), "Done ,");
         check(ServerLog.SAVED.matcher("ThreadedAnvilChunkStorage: All dimensions are saved").find(), "saved (dimensions)");
         check(ServerLog.SAVED.matcher("All chunks are saved").find(), "saved (chunks)");
+        check(ServerLog.SAVED.matcher("[00:43:34] [Server thread/INFO]: Thread RCON Listener stopped").find(), "saved (26.3)");
+        check(!ServerLog.SAVED.matcher("[Server thread/INFO]: Saving chunks for level 'ServerLevel[world]'/minecraft:overworld").find(),
+                "per-dimension save lines are not the end of saving");
+        check(ServerLog.DONE.matcher("[00:40:32] [Server thread/INFO]: Done (3.980s)! For help, type \"help\"").find(), "Done (26.3)");
         check(ServerLog.BIND_FAILED.matcher("**** FAILED TO BIND TO PORT!").find(), "bind failed");
     }
 
@@ -212,6 +216,16 @@ public final class UnitTests {
         eq(l.serialize(), r.serialize(), "round trip");
         eq(LockInfo.State.FREE, LockInfo.parse("state=BOGUS\n").state, "unknown state reads as FREE");
         check(!LockInfo.parse("state=FREE\nholder_id=me-id\n").heldBy(ME), "FREE is held by nobody");
+    }
+
+    @Test public void whitelistNamesAreReadCaseInsensitively() throws Exception {
+        Path dir = tmp("x").getParent();
+        eq(java.util.Set.of(), handoff.server.ServerFiles.whitelistedNames(dir), "missing file");
+        Files.writeString(dir.resolve("whitelist.json"),
+                "[{\"uuid\":\"1\",\"name\":\"Pawapetie\"},{\"uuid\":\"2\",\"name\":\"Friend_1\"}]");
+        eq(java.util.Set.of("pawapetie", "friend_1"), handoff.server.ServerFiles.whitelistedNames(dir), "names");
+        Files.writeString(dir.resolve("whitelist.json"), "not json");
+        eq(java.util.Set.of(), handoff.server.ServerFiles.whitelistedNames(dir), "garbage is empty");
     }
 
     @Test public void versionsAndTimes() {

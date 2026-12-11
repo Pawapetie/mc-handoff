@@ -47,13 +47,19 @@ public final class ServerFiles {
                 StandardCharsets.UTF_8);
     }
 
-    /** True if whitelist.json is missing or has no entries yet. */
-    public static boolean whitelistEmpty(Path serverDir) {
+    /** Lower-cased names already in whitelist.json (empty if missing or unreadable). */
+    public static java.util.Set<String> whitelistedNames(Path serverDir) {
+        java.util.Set<String> names = new java.util.HashSet<>();
         Path w = serverDir.resolve("whitelist.json");
         try {
-            return !Files.exists(w) || Files.readString(w, StandardCharsets.UTF_8).replaceAll("\\s", "").equals("[]");
-        } catch (IOException e) {
-            return true;
+            if (!Files.exists(w)) return names;
+            for (Object o : handoff.util.Json.arr(handoff.util.Json.parse(Files.readString(w, StandardCharsets.UTF_8)))) {
+                String n = handoff.util.Json.str(handoff.util.Json.obj(o).get("name"));
+                if (n != null) names.add(n.toLowerCase(java.util.Locale.ROOT));
+            }
+        } catch (IOException | RuntimeException e) {
+            // unreadable: treat as empty; "whitelist add" is idempotent on the server side
         }
+        return names;
     }
 }

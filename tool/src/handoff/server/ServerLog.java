@@ -5,15 +5,20 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Patterns for the dedicated server's console output (exact 26.3 lines to be confirmed in M5). */
+/** Patterns for the dedicated server's console output (checked against a real 26.3 server, 2026-12-12). */
 public final class ServerLog {
     private ServerLog() {}
 
     /** "Done (12.345s)! For help, type "help"" — either decimal separator. */
     public static final Pattern DONE = Pattern.compile("Done \\(\\d+[.,]\\d+s\\)!");
 
-    /** Printed once all worlds are flushed during shutdown. */
-    public static final Pattern SAVED = Pattern.compile("All (dimensions|chunks) are saved");
+    /**
+     * "The world is safely on disk" during shutdown. Older versions print "All dimensions/chunks are saved";
+     * 26.3 does not (verified 2026-12-12). It logs "Saving chunks for level ..." once per dimension (no way to
+     * know which is last), then closes the levels, and only after the whole stop routine stops RCON. Since the
+     * tool always enables RCON, "Thread RCON Listener stopped" is the reliable marker.
+     */
+    public static final Pattern SAVED = Pattern.compile("All (dimensions|chunks) are saved|Thread RCON Listener stopped");
 
     public static final Pattern BIND_FAILED = Pattern.compile("FAILED TO BIND TO PORT|\\*\\*\\*\\* FAILED TO BIND");
 

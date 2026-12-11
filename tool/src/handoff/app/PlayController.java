@@ -559,9 +559,11 @@ public final class PlayController implements Runnable {
         throw new Finish(Ui.Tone.BAD, "The server didn't start", why + " The world was released, unchanged.\n\nLast lines:\n" + last);
     }
 
+    /** Add every player listed in pack.properties who isn't on the whitelist yet (e.g. a friend added later). */
     private void whitelistIfNeeded() {
-        if (pack.players().isEmpty() || !ServerFiles.whitelistEmpty(cfg.serverDir())) return;
+        java.util.Set<String> have = ServerFiles.whitelistedNames(cfg.serverDir());
         for (String name : pack.players()) {
+            if (have.contains(name.toLowerCase(java.util.Locale.ROOT))) continue;
             try {
                 log.info("whitelist add " + name + ": " + server.rcon("whitelist add " + name).strip());
             } catch (IOException e) {

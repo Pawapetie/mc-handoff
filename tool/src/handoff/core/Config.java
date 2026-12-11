@@ -61,7 +61,14 @@ public final class Config {
         c.stateDir = dataDir.resolve("state");
         Files.createDirectories(c.stateDir);
 
-        Props s = Props.load(toolRoot.resolve("config").resolve("shared.properties"));
+        // Shared settings come from the tool repo; this machine's local.properties may override any of them
+        // (used for testing, e.g. a test world repo or shorter timeouts on the dev laptop).
+        Props shared = Props.load(toolRoot.resolve("config").resolve("shared.properties"));
+        Props localForOverrides = Props.load(c.stateDir.resolve("local.properties"));
+        Props s = new Props();
+        for (var e : shared.asMap().entrySet()) s.put(e.getKey(), e.getValue());
+        for (var e : localForOverrides.asMap().entrySet())
+            if (shared.has(e.getKey()) && !e.getValue().isBlank()) s.put(e.getKey(), e.getValue());
         c.worldRepoUrl = s.get("world_repo_url", "");
         c.heartbeat = Duration.ofSeconds(s.getInt("heartbeat_sec", 60));
         c.onlineMax = Duration.ofMinutes(s.getInt("online_max_min", 3));
@@ -85,7 +92,6 @@ public final class Config {
         c.prismInstance = l.get("prism_instance", "");
         c.eulaAccepted = l.getBool("eula_accepted", false);
         c.joinAddressOverride = l.get("join_address", "");
-        c.worldRepoUrl = l.get("world_repo_url", c.worldRepoUrl);   // local override (testing)
         String override = l.get("server_command", "");
         if (!override.isBlank()) c.serverCommandOverride = List.of(override.split("\\|"));
         if (c.machineId.isBlank() || c.machineName.isBlank()) {

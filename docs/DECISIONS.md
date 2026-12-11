@@ -74,3 +74,11 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 
 **D-016 (2026-12-11): Port checks and the test FakeServer bind to loopback only.**
 - **Why:** A Java process that listens on a real interface makes Windows Firewall show a prompt. The real Minecraft server still listens normally, and its firewall rule is part of the setup.
+
+**D-017 (2026-12-12): On 26.3, "Thread RCON Listener stopped" is the "world saved" marker for the kill-after-save timer.**
+- **Why:** The first real run showed that 26.3 doesn't print "All dimensions are saved". The RCON listener is stopped only after the whole stop routine (save, then close the levels) has finished, and RCON is always enabled by the tool.
+
+**D-018 (2026-12-12): `online-mode=true` stays pinned. Every player needs a purchased Minecraft Java account.**
+- **Context:** The friend doesn't have a purchased account, and the user asked whether the server could let him join anyway. Claude declined to set the tool up to run without account checks.
+- **Why:** Turning off account checks is how unlicensed copies are played. It would also remove identity checks, so anyone who can reach the server could join under any name, including the owner's, and the whitelist would only check names.
+- **Consequence:** The friend needs his own Java account before he can join or host. Nothing else in the design changes; he's added via `players=` in `pack.properties`.

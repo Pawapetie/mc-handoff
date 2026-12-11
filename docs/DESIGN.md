@@ -67,6 +67,10 @@ server/world/...             whatever Minecraft writes: treated as a black box
 - pinned values: `online-mode=true`, `white-list=true`, `enforce-whitelist=true`, `sync-chunk-writes=true`;
 - `enable-rcon=true`, `rcon.port`, and a **random per-session `rcon.password`**, with `broadcast-rcon-to-ops=false`.
 
+**Whitelist:** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready, the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json` (case-insensitive), so the server resolves the real account UUIDs. To let a new player in, add their name to `players=` in the world repo; the next host adds them.
+
+**Per-machine overrides:** any key from `config/shared.properties` may also be set in a machine's `state/local.properties`, which wins. This is for testing only (e.g. the dev laptop points `world_repo_url` at `mc-world-test` and shortens `first_join_grace_min`); the lock thresholds must stay the same on both real machines.
+
 **Mods:** Fabric Loader itself skips mods built for the other side (`"environment": "client"` on a server). So all of `pack/mods` goes to both sides, minus `server_exclude` / `client_exclude` for mods that mislabel themselves.
 
 **Git config on every world clone (set by the tool):**
@@ -224,7 +228,9 @@ stateDiagram-v2
    - **[Stop & save now]** is the "I'm leaving" button.
 7. **Stop.**
    - Send RCON `stop` (stdin as fallback).
-   - Wait for the log to show *All dimensions/chunks are saved*, then allow **30 s and kill it if it's still alive**. Fabric servers sometimes hang after saving, but by then the world is on disk.
+   - Wait for the log to show that saving has finished, then allow **30 s and kill it if it's still alive**. Fabric servers sometimes hang after saving, but by then the world is on disk.
+     - **Marker (verified on 26.3):** 26.3 no longer prints *All dimensions/chunks are saved*. It logs `Saving chunks for level …` per dimension, closes the levels, and only at the very end of its stop routine logs `Thread RCON Listener stopped`. Because RCON is always on, that line is the "world is on disk" signal. Older versions' line is still accepted.
+     - RCON listens on all interfaces (vanilla has no separate RCON bind address). It's protected by the random 32-character per-session password, the firewall rule opens only 25565, and the friend's Tailscale grant only allows `tcp:25565`.
    - A crash (exit code or new crash report) → *"The server crashed. Save the world anyway?"* (default yes; the previous save point always stays in history).
 8. **Publish.**
    - Push a **SAVING** heartbeat, so the other side shows "saving", not "stale".
@@ -254,7 +260,7 @@ sequenceDiagram
     P->>M: --launch inst --server 127.0.0.1
     Note over U,M: play… (the friend can join via Tailscale)
     P->>S: RCON list → 0 players for 5 min
-    P->>S: RCON stop → "All dimensions are saved"
+    P->>S: RCON stop → "Thread RCON Listener stopped"
     P->>G: push SAVING lease=last
     P->>G: push F = world + FREE lease=last
     P->>G: ls-remote == F ✓
