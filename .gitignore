@@ -1,0 +1,17 @@
+# Build output
+/tool/build/
+*.class
+
+# Local scratch / test runs
+/scratch/
+/tool/test-runs/
+
+# IDE / OS noise
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# dist/ holds release jars; only commit them deliberately on a release
+/dist/*.tmp

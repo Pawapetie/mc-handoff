@@ -1,0 +1,25 @@
+# Normalise text, but pin line endings where the platform cares.
+* text=auto
+
+# Sources and docs: LF everywhere
+*.java       text eol=lf
+*.md         text eol=lf
+*.properties text eol=lf
+*.json       text eol=lf
+*.sh         text eol=lf
+*.plist      text eol=lf
+
+# macOS launcher scripts MUST be LF (a CRLF shebang breaks bash)
+launchers/macos/** text eol=lf
+world-template/**  -text
+
+# Windows scripts: CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binaries
+*.jar binary
+*.png binary
+*.ico binary
+*.icns binary

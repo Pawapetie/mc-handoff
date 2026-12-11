@@ -1,0 +1,36 @@
+#!/bin/bash
+# Play (macOS). Finder starts this with a minimal PATH, so every tool is called by absolute path.
+#  1. updates the tool (git pull --ff-only; skipped quietly when offline or git is missing)
+#  2. finds Java 25+ with /usr/libexec/java_home
+#  3. replaces itself with the Java process (exec), so LSAppNapIsDisabled applies to it
+ROOT="$(cd "$(dirname "$0")/../../../../.." && pwd)"
+
+alert() {
+  /usr/bin/osascript -e "display alert \"Play\" message \"$1\" as critical" >/dev/null 2>&1
+}
+
+# /usr/bin/git is only a stub until the Command Line Tools are installed; calling it would pop up
+# an installer dialog, so check first. (The Play window explains how to install them.)
+if /usr/bin/xcode-select -p >/dev/null 2>&1; then
+  /usr/bin/git -C "$ROOT" -c core.hooksPath= pull --ff-only --quiet </dev/null >/dev/null 2>&1
+fi
+
+if [ -n "${HANDOFF_JAVA_HOME:-}" ] && [ -x "$HANDOFF_JAVA_HOME/bin/java" ]; then
+  JAVA_HOME_25="$HANDOFF_JAVA_HOME"
+else
+  JAVA_HOME_25="$(/usr/libexec/java_home -v 25+ 2>/dev/null)"
+fi
+if [ -z "$JAVA_HOME_25" ] || [ ! -x "$JAVA_HOME_25/bin/java" ]; then
+  alert "Java 25 is not installed. Install Eclipse Temurin 25 (JDK, macOS aarch64 .pkg) from adoptium.net, then press Play again."
+  exit 1
+fi
+if [ ! -f "$ROOT/dist/mc-handoff.jar" ]; then
+  alert "The Play tool is missing (dist/mc-handoff.jar). Ask for help."
+  exit 1
+fi
+
+cd "$ROOT" || exit 1
+exec "$JAVA_HOME_25/bin/java" --enable-native-access=ALL-UNNAMED \
+  -Dapple.awt.application.name=Play \
+  "-Dhandoff.toolRoot=$ROOT" \
+  -jar "$ROOT/dist/mc-handoff.jar" play

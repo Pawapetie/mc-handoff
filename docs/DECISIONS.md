@@ -1,0 +1,76 @@
+# Decision log
+
+Newest at the bottom. Format: **ID: decision.** Context → choice → why → consequences.
+
+---
+
+**D-001 (2026-12-11): Self-host by "hand-off" between the players' own machines.**
+- **Context:** The user wants full control and no cloud hosting. An always-on box at home is impossible, because the key card cuts the room's power. The friend's MacBook isn't always on either.
+- **Choice:** Whoever plays hosts, and the world moves between the two machines.
+- **Rejected:**
+  - **Wake-on-LAN:** the desktop has no power when the user is out.
+  - **Pi / mini PC:** nothing in the room stays powered.
+  - **The friend always hosting:** the user also wants to host from the desktop.
+
+**D-002 (2026-12-11): A private GitHub repo stores the world (instead of Syncthing).**
+- **Context:** Syncthing only moves data while two peers are online at the same time, which rarely happens here.
+- **Choice:** Store the world in a private GitHub repo, which is always online. Push/pull becomes check-in/check-out, the lock gets a real server-side compare-and-swap, and history doubles as backups.
+- **Accepted trade-offs:**
+  - GitHub is a third party (for storage only; the user accepted this).
+  - GitHub size limits apply: files over 100 MiB are blocked, and repos should stay under ~1–5 GB.
+  - No Git LFS: its quota runs out on repeated pulls, and its objects can't be deleted.
+
+**D-003 (2026-12-11): The lock is a single-branch CAS push (`--force-with-lease=<ref>:<sha>`) with one commit per session, amended in place.**
+- **Why:** It's one ref, so no `--atomic` dependency. The history stays one commit per session.
+- **Rules:**
+  - Never reuse a commit (avoids the ABA problem).
+  - Record in-flight shas before pushing, and resolve outcomes only via `ls-remote`.
+- **Origin:** A red-team review flagged the ABA problem and the ambiguous-push problem in the first draft; both are fixed here.
+
+**D-004 (2026-12-11): The tool is Java 25 + Swing, with zero external dependencies.**
+- **Why:** Java 25 is already required by MC 26.3, so there is nothing extra to install. One codebase covers both OSes, and Swing gives a real window.
+- **The window can intercept close**, so the server is always stopped and saved properly. A console window that gets closed would kill the server.
+- **Build** uses plain `javac` + `jar` scripts, and tests use a tiny in-repo runner.
+
+**D-005 (2026-12-11): Server control is via RCON (random password per session), and stdout goes to a log file.**
+- **Why:** Stdin/stdout pipes don't survive a tool crash, and a full pipe can block the server. With RCON, a restarted tool can **reattach** to a running server, and `list` gives reliable player counts.
+- **Risk accepted:** RCON listens on all interfaces. Mitigations:
+  - the password is long, random and changes every session;
+  - the Windows firewall rule opens only 25565, and only from the tailnet.
+
+**D-006 (2026-12-11): Tailscale for joining. The friend is invited into the user's tailnet and restricted by grants to `tag:mc-host` on `tcp:25565`.**
+- **Why:** No port forwarding is needed, and it works whatever the condo ISP's NAT does.
+- **Least privilege:** The friend can't reach the user's other devices.
+
+**D-007 (2026-12-11): GitHub authentication uses SSH keys.**
+- **Why:** Nothing extra to install, and they never prompt. Git runs with `BatchMode=yes` and `StrictHostKeyChecking=accept-new`.
+
+**D-008 (2026-12-11): The user creates the GitHub repos on github.com.**
+- **Repos:** `mc-handoff` (tool) and `mc-world` (world). `mc-world-test` is used for the M5 checks.
+- **World repo rule:** no branch protection or rulesets.
+
+**D-009 (2026-12-11): Deferred from the PoC: history pruning, live mid-session checkpoints, the setup wizard, maintenance mode and offline play.**
+- **Why:** These are the riskiest parts, or not needed to prove the Play flow.
+  - **Pruning** doesn't promptly shrink GitHub storage.
+  - **Checkpoints** run into MC-217729 (save-off doesn't stop autosave).
+
+**D-010 (2026-12-11): After a power cut, a recovered world is published only after Minecraft has loaded it and stopped cleanly ("Continue playing").**
+- **Why:** This avoids writing our own NBT/region validator, and Minecraft's own load is the best integrity check.
+
+**D-011 (2026-12-11): One mod list (`pack/mods`) is shipped to both server and client, with exclude lists.**
+- **Why:** Fabric Loader already skips mods for the other side. Routing on the `environment` field ourselves would be extra code for little gain.
+
+**D-012 (2026-12-11): The self-fencing warning is a banner in the Play window, not a modal dialog.**
+- **Why:** While hosting, the player is in the game window, so a modal dialog wouldn't be seen sooner, and it would block the controller. The real protection is the lease: a stale host's next push fails, and the tool then stops the server and keeps a backup branch.
+
+**D-013 (2026-12-11): Resuming a session (Continue after a power cut, or re-attaching to a running server) pushes a heartbeat before starting anything.**
+- **Why:** The lock may be hours old. A friend may be about to take over, or may already have done so. Checking first means we never start a server on a session we've already lost.
+
+**D-014 (2026-12-11): The Windows launcher runs a copy of the jar (`%LOCALAPPDATA%\mc-handoff\mc-handoff-run.jar`).**
+- **Why:** Windows locks a running jar, so `git pull` on the tool repo would fail half-way while a Play window is open. On macOS the jar runs in place, because replacing an open file is safe there.
+
+**D-015 (2026-12-11): Optional per-machine `join_address` (in `state/local.properties`) overrides the auto-detected Tailscale IPv4.**
+- **Why:** It allows a MagicDNS name, or a fixed address if the 100.x detection picks the wrong interface. Tests also use it to point at a loopback FakeServer.
+
+**D-016 (2026-12-11): Port checks and the test FakeServer bind to loopback only.**
+- **Why:** A Java process that listens on a real interface makes Windows Firewall show a prompt. The real Minecraft server still listens normally, and its firewall rule is part of the setup.

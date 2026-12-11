@@ -1,0 +1,11 @@
+# server/ is an ALLOWLIST: only the listed paths are tracked.
+/server/*
+!/server/world/
+!/server/server.base.properties
+!/server/whitelist.json
+!/server/ops.json
+!/server/banned-players.json
+!/server/banned-ips.json
+!/server/config/
+!/server/fabric-server-launch.jar
+/server/world/session.lock

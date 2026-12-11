@@ -1,0 +1,356 @@
+# System design: Minecraft world hand-off
+
+> Status: v1, the PoC design. Behaviour described here is the spec; code in `tool/` must match it.
+> The reasons behind each choice are in `DECISIONS.md`.
+
+## 1. Problem
+
+| Fact | Consequence |
+|---|---|
+| The user's Windows desktop loses **all power** (router included) when the key card is pulled | It can't be an always-on server, and no other device in that room can be one either |
+| The friend's MacBook is often asleep or away | It can't be the always-on node either |
+| Both want the **same modded world** (Java 26.3, Fabric) | The world must move between machines, and only one may host at a time |
+| No cloud *hosting* | A private GitHub repo is accepted as **storage only** |
+
+**Idea:** the world lives in a private GitHub repo, which is always online. Whoever plays **checks the world out**, hosts it locally, and **checks it back in**. A lock stored in the same repo makes sure there is only ever one host. The **Play** button automates all of it.
+
+## 2. Pieces
+
+```
+            ┌───────────────────────── GitHub (private) ─────────────────────────┐
+            │  mc-handoff  (tool repo: code, docs, launchers, release jar)        │
+            │  mc-world    (world repo: lock.properties + pack + server + world)  │
+            └──────────▲──────────────────────────────────────▲──────────────────┘
+                 git pull (tool)                         git pull (tool)
+                 fetch/push (world, SSH)                 fetch/push (world, SSH)
+                       │                                        │
+  ┌──────────── Windows desktop (user) ───────┐   ┌──────── MacBook Pro (friend) ────────┐
+  │ Play.cmd → mc-handoff.jar (Swing window)  │   │ Play.app → mc-handoff.jar (Swing)    │
+  │ ~/MinecraftHandoff/world  (git clone)     │   │ ~/MinecraftHandoff/world             │
+  │   server/  ← Fabric server runs here      │   │   server/                            │
+  │ ~/MinecraftHandoff/state  (journal, cfg)  │   │ ~/MinecraftHandoff/state             │
+  │ Prism Launcher instance (client)          │   │ Prism Launcher instance (client)     │
+  └──────────────────────┬────────────────────┘   └───────────────────┬──────────────────┘
+                         └──────── Tailscale (100.x), tcp:25565 ────────┘
+```
+
+- **Tool repo (`mc-handoff`).** This folder. Each player clones it once.
+  - The launcher runs `git pull --ff-only` on the tool repo **before** starting the JVM, so the tool updates itself without "file in use" problems.
+  - `config/shared.properties` holds the world repo URL and shared defaults.
+- **World repo (`mc-world`).** Written **only by the tool**.
+  - It has a single branch, `main`, and **must not have branch protection or rulesets**, because the tool needs leased force pushes.
+- **Per-machine data:** `~/MinecraftHandoff/`.
+  - `world/` is the world repo clone, and the server runs in `world/server/`.
+  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag), `session.journal`, logs and the `tmp/` indexes.
+  - The tool **refuses** to run if this path is inside OneDrive or iCloud, because those sync clients would fight git over the files.
+- **Tailscale.** Players join each other over the tailnet. The host's 100.x address is found with Java `NetworkInterface` (range 100.64.0.0/10) and published in the lock, so the other player can join automatically.
+  - Access policy: the friend is invited and restricted by **grants**, so they can only reach `tag:mc-host` on `tcp:25565` (see §11).
+
+## 3. World repo layout
+
+```
+lock.properties              who is hosting (see §4)
+pack.properties              mc_version, fabric_loader, java_min, protocol, tool_min_version, client_exclude, server_exclude
+.gitattributes               "* -text"   → no line-ending conversion, everything byte-exact
+.gitignore                   allowlist for server/ (below)
+pack/mods/*.jar              the ONE mod list (copied to server/mods and to the Prism instance)
+server/fabric-server-launch.jar
+server/server.base.properties   shared settings; the tool GENERATES server/server.properties from it
+server/whitelist.json, ops.json, banned-*.json
+server/config/               Fabric mod configs
+server/world/...             whatever Minecraft writes: treated as a black box
+```
+
+**`.gitignore` is an allowlist** for `server/`. Everything is ignored except `world/`, `server.base.properties`, the JSON lists, `config/` and the launcher jar. `world/session.lock` is also ignored. This keeps logs, crash reports, libraries, mod caches and the generated `server.properties` out of git.
+
+**Generated `server.properties`:** the base settings plus:
+- pinned values: `online-mode=true`, `white-list=true`, `enforce-whitelist=true`, `sync-chunk-writes=true`;
+- `enable-rcon=true`, `rcon.port`, and a **random per-session `rcon.password`**, with `broadcast-rcon-to-ops=false`.
+
+**Mods:** Fabric Loader itself skips mods built for the other side (`"environment": "client"` on a server). So all of `pack/mods` goes to both sides, minus `server_exclude` / `client_exclude` for mods that mislabel themselves.
+
+**Git config on every world clone (set by the tool):**
+
+| Setting | Why |
+|---|---|
+| `core.fsync=committed,index`, `core.fsyncMethod=batch` | A power cut must not leave empty objects or refs |
+| `gc.auto=0`, `maintenance.auto=false` | No background repacking after "Safe to leave" |
+| `core.logAllRefUpdates=false` | Amended session commits don't pile up in reflogs |
+| `core.autocrlf=false`, `core.longpaths=true`, `core.compression=1` | Byte-exact files, long Windows paths, and no wasted CPU on data that's already compressed |
+
+**Per-invocation settings:**
+- `-c core.hooksPath=<empty dir>`, and LFS filters disabled;
+- environment: `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new`, `LC_ALL=C`;
+- commit identity passed through `GIT_AUTHOR_*` / `GIT_COMMITTER_*`;
+- network timeouts on every call.
+
+## 4. Lock protocol
+
+### 4.1 The primitive: a compare-and-swap push
+Every write to the world repo is exactly this:
+```
+git push --porcelain origin <new>:refs/heads/main --force-with-lease=refs/heads/main:<expected>
+```
+Git's push protocol sends `<expected> <new> refs/heads/main`. The server updates the ref **only if it still equals `<expected>`**, so this is a true server-side compare-and-swap on a single ref. No multi-ref atomicity is needed.
+
+**Invariant: never reuse a commit.** Every push carries a *fresh* commit, because the lock content holds `session_id`, `seq` and timestamps. If `main` could return to an old sha, a dead host's old lease would succeed again (the "ABA" problem).
+
+### 4.2 `lock.properties`
+```
+protocol=1
+state=FREE | HOSTING | SAVING
+holder_id=<machine uuid>        holder_name=<display name>
+session_id=<uuid>               seq=<increasing int>
+since=<UTC>  heartbeat=<UTC>    join_address=<100.x.y.z:25565>
+took_over_from=<name/session>   ended_at=<UTC>
+```
+
+### 4.3 One commit per session, amended in place
+
+Let `T` be the FREE tip when a session starts. Every push during the session replaces the session commit. Its parent is always `T`, and the lease is always "the last sha I pushed". The history therefore ends up as **one commit per session**, which doubles as a list of save points.
+
+```
+history:  ... ── T(FREE) ── S(HOSTING) ⇢ S′(HOSTING, hb) ⇢ S″(SAVING) ⇢ F(FREE, new world)
+                             └─────── each replaces the previous, parent stays T ───────┘
+```
+
+| Operation | New commit | Parent | Lease |
+|---|---|---|---|
+| **Acquire** | tree(T) with the lock set to HOSTING(me) | T | T |
+| **Heartbeat** (every 60 s) | previous tree with only the lock blob replaced (built in a **temporary index**, so the world is never staged) | T | my last sha |
+| **Saving** | the same, with `state=SAVING` (pushed just before the final upload) | T | my last sha |
+| **Publish** | `git add -A` world + lock FREE | T | my last sha |
+| **Takeover** | tree(X) with the lock set to HOSTING(me, `took_over_from`) | X = the stale tip | X |
+
+### 4.4 Push outcomes: never guess
+1. **Before pushing, write the new sha to `inflight` in the journal** (fsynced).
+2. Push. **Exit code 0 means applied**: `last_pushed = new`, and `inflight` is cleared.
+3. **Any other result** (non-zero exit, timeout, killed process) is resolved with `git ls-remote origin refs/heads/main`:
+   - Remote ∈ `inflight` → **applied** (the earlier attempt actually landed).
+   - Remote = `last_pushed` → **not applied**; it's safe to retry.
+   - Anything else → **lock lost** (someone took over).
+   - `ls-remote` itself fails → **unknown**: keep `inflight` and resolve before the next push.
+4. Before any new push, an unresolved `inflight` is resolved first, so there is never more than one unresolved push.
+5. **Once the final commit F has landed, no heartbeat is ever pushed over it** (that would re-lock a published world and later tempt a re-push of F). Heartbeats are also stopped before the final upload starts, so they never race it.
+
+### 4.5 Staleness and self-fencing
+- **Heartbeat age** = local clock − the remote `heartbeat` (negative ages clamp to 0; both OSes sync time).
+  - **Online:** under 3 min.
+  - **Not responding:** 3–15 min.
+  - **Offline:** over 15 min.
+- Takeover is **always possible but always confirmed**, and the dialog states the consequences.
+- **Holder self-fencing:**
+  - While heartbeats fail, the host sees a banner ("Can't reach GitHub right now, retrying"). After 10 min it turns into a warning: *"Your friend may think you're offline and take over. Anything after HH:MM could end up only as a backup."* (A banner, not a modal dialog: the player is usually in the game window anyway.)
+  - A wall-clock gap between heartbeats (the machine slept) is logged. The next heartbeat runs within one interval (60 s) of waking; the monotonic clock may not advance during sleep (macOS), so it is not necessarily immediate. If its lease fails, the tool goes into the **lock-lost** flow: stop the server, keep the session as a local `backup/…` branch, explain.
+- **Resuming a session** (recovery's Continue or re-attach) pushes a heartbeat **before** starting anything, because the lock may be hours old. If that heartbeat is LOST, the session goes to a backup branch; if GitHub is unreachable, nothing is started.
+
+## 5. The Play button
+
+### 5.1 State machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> Preflight
+    Preflight --> Recovery: journal exists / unreadable / remote says HOSTING(me)
+    Preflight --> Read: clean
+    Recovery --> Hosting: reattach (server still alive)
+    Recovery --> Starting: "Continue playing"
+    Recovery --> Read: discarded / resolved / backed up
+    Read --> Decide
+    Decide --> Acquire: FREE
+    Decide --> Join: HOSTING(other), online, port reachable
+    Decide --> Wait: SAVING(other) / server starting
+    Decide --> TakeoverDialog: HOSTING(other), not responding / offline
+    TakeoverDialog --> Acquire: Take over
+    TakeoverDialog --> Join: Join anyway
+    Acquire --> Decide: lease rejected (someone was faster)
+    Acquire --> Starting: lock is mine (heartbeats start NOW)
+    Starting --> Hosting: RCON answers
+    Starting --> Publish: server failed to start (release, world unchanged)
+    Hosting --> Stopping: auto-stop / Stop & save / window close
+    Hosting --> LockLost: heartbeat lease rejected
+    Stopping --> Publish
+    Publish --> SafeToLeave: push applied + ls-remote verified
+    Publish --> UploadPending: network down → "don't leave yet" (retrying)
+    UploadPending --> SafeToLeave
+    LockLost --> [*]: server stopped, session kept as backup branch
+    Join --> [*]
+    SafeToLeave --> [*]
+```
+
+### 5.2 Step by step
+
+1. **Guard and preflight.** A single-instance file lock (`state/tool.lock`) comes first. Then these checks, each with a plain-language fix:
+   - **Java ≥ 25.** The tool reuses *its own JVM* for the server and never uses `java` from PATH.
+   - **git present.** On a Mac, `xcode-select -p` is checked before touching `/usr/bin/git`.
+   - **Data dir allowed** (not OneDrive or iCloud), and enough free disk.
+   - **git works** (`git --version`), and the world repo URL is configured.
+   - GitHub access is proven by the first fetch (recovery / read); a failure is shown in plain language (no network, SSH key refused, repo not found).
+   - **Port 25565 free** is checked only when about to host (a joiner doesn't need it). Port checks bind to loopback only, so they never trigger a Windows Firewall prompt.
+   - **Prism configured** (a warning only).
+   - **Git maintenance** (`reflog expire` + `gc --prune=now`) runs **here** when loose objects pile up, never after "Safe to leave".
+2. **Recovery** (§6) runs if the journal exists, can't be read, or the remote lock says *HOSTING by me*.
+3. **Read:** `git fetch origin +main:refs/remotes/origin/main`, then parse `lock.properties` and check `protocol` and `tool_min_version`. This is cheap during someone else's session, because only the lock blob changes.
+4. **Decide** (pure function, fully tested):
+
+   | Remote lock | Action |
+   |---|---|
+   | FREE | **Host** |
+   | HOSTING/SAVING by **me** | → Recovery (never join myself) |
+   | HOSTING by other, online, TCP probe of `join_address` OK | **Join**: mirror client mods, run Prism `--launch <id> --server <addr>` |
+   | HOSTING by other, online, probe fails | "Friend's server is starting or unreachable" [Retry] [Cancel] |
+   | SAVING by other, under 15 min | "Friend is saving…" (re-checks automatically) |
+   | HOSTING by other, not responding or offline (or SAVING over 15 min) | **Takeover dialog** [Take over] [Join anyway] [Cancel] |
+   | `protocol` / `tool_min_version` newer than this tool | "Update the tool" (the launcher's `git pull` usually handles it) |
+
+5. **Host.**
+   - **Check there's no unpublished local work**; any found gets backed up first.
+   - Reset to `origin/main`, then `git clean -fd`. The clean matters: it removes stale region files from an old fork, while leaving ignored files such as libraries alone.
+   - **Acquire**, and start heartbeats **immediately**. The first run can spend minutes downloading.
+   - **Prepare:**
+     - mirror `pack/mods` to `server/mods`;
+     - mirror client mods into the Prism instance (only tool-managed files; fail clearly if the game is open and the jars are locked; warn about duplicate mod IDs);
+     - check the instance's MC and loader versions;
+     - generate `server.properties` and `eula.txt` (the EULA is accepted once per machine, explicitly).
+6. **Run.**
+   - **Server process:** `<java> -Xmx<cfg> -Dstdout.encoding=UTF-8 -jar fabric-server-launch.jar nogui`.
+     - **stdout goes to a log file**, never a pipe that can fill up and block the server, and the tool tails it for hints: `Done (`, `FAILED TO BIND`, crashes.
+     - **Readiness = RCON accepts a login.**
+     - stdin is kept only as a fallback control channel.
+   - **Client:** `prismlauncher --launch <instance> --server 127.0.0.1:25565`.
+   - **Keep the machine awake:** Windows uses `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` via FFM, from one long-lived thread. Mac uses `caffeinate -i -w <server pid>`.
+   - **Players** come from RCON `list` every 30 s.
+   - **Auto-stop** runs 5 min after the last player leaves, with a 20 min grace period before the first join. The UI shows a countdown and **[Keep running]**, which restarts whichever countdown is running.
+   - **[Stop & save now]** is the "I'm leaving" button.
+7. **Stop.**
+   - Send RCON `stop` (stdin as fallback).
+   - Wait for the log to show *All dimensions/chunks are saved*, then allow **30 s and kill it if it's still alive**. Fabric servers sometimes hang after saving, but by then the world is on disk.
+   - A crash (exit code or new crash report) → *"The server crashed. Save the world anyway?"* (default yes; the previous save point always stays in history).
+8. **Publish.**
+   - Push a **SAVING** heartbeat, so the other side shows "saving", not "stale".
+   - `git add -A`, then **refuse any file over 95 MB** with a message naming it and saying how to exclude it.
+   - Commit F, push, verify with `ls-remote`, then clear the journal → **"✅ Saved to GitHub: safe to leave."**
+   - **If the upload fails:** *"⚠ Not uploaded yet: don't leave"*, with retries and backoff, plus **[Leave anyway]**, which explains that the session uploads on the next Play.
+9. **Closing the window while hosting** → confirm, then run the stop and publish flow. There's also a best-effort shutdown hook.
+
+### 5.3 Host session (sequence)
+
+```mermaid
+sequenceDiagram
+    participant U as You
+    participant P as Play tool
+    participant G as GitHub (mc-world)
+    participant S as Fabric server
+    participant M as Minecraft (Prism)
+    U->>P: double-click Play
+    P->>G: fetch main → lock FREE (tip T)
+    P->>G: push S=HOSTING(me) lease T
+    G-->>P: ok (you hold the lock)
+    loop every 60 s
+        P->>G: push heartbeat lease=last
+    end
+    P->>S: start (stdout → log file)
+    P->>S: RCON login ✓ (ready)
+    P->>M: --launch inst --server 127.0.0.1
+    Note over U,M: play… (the friend can join via Tailscale)
+    P->>S: RCON list → 0 players for 5 min
+    P->>S: RCON stop → "All dimensions are saved"
+    P->>G: push SAVING lease=last
+    P->>G: push F = world + FREE lease=last
+    P->>G: ls-remote == F ✓
+    P->>U: ✅ Safe to leave
+```
+
+## 6. Recovery
+
+The **journal** (`state/session.journal`) is written at every phase change by **FileChannel.force → ATOMIC_MOVE → best-effort directory fsync**.
+
+```
+phase=ACQUIRING|HOSTING|STOPPING|PUBLISHING   session_id  base=<T>
+last_pushed=<sha>   inflight=<sha,...>   final=<F sha>   rcon_port  rcon_password  server_pid  started_at
+```
+
+An **unreadable journal (garbled, empty or zero-filled) means "recovery required"**. It's never treated as "no session".
+
+| Situation (after resolving `inflight` via `ls-remote`) | What the tool does |
+|---|---|
+| `.git/index.lock` left behind, no git running | delete it |
+| Corrupt index | delete the index, then `git reset` |
+| Corrupt objects | **not automated in the PoC**: the git error is shown. Planned: re-fetch, then re-clone as a last resort (keeping the working tree as a backup folder first) |
+| Phase ACQUIRING, remote = base (the acquire never landed) | forget the journal, decide normally |
+| Phase ACQUIRING, remote moved on, working tree clean (server never ran) | forget the journal, decide normally |
+| **Remote is still mine**, phase ACQUIRING, server never started, tree clean | resume silently: heartbeat, then host |
+| **Remote is still mine**, server still alive (PID and RCON work) | **reattach**: show the hosting screen again |
+| **Remote is still mine**, server dead (power cut or crash) | *"Your last session ended unexpectedly at ~HH:MM. Nobody else played since. [Continue playing] [Discard → last saved version]"*. **Continue** runs the server on the local world, so Minecraft repairs it, and publishes only after a clean load and stop, so a torn world is never uploaded unchecked. **Discard** resets to T and publishes a fresh FREE commit. |
+| **Remote is still mine**, phase PUBLISHING, `final` not landed | re-push the **identical** F |
+| Remote = `final` | finish (update local refs, clear the journal) |
+| **Remote moved on** (someone took over) | commit the working tree to local branch `backup/<session>` (temporary index), `reset --hard` + `clean -fd` to the remote, and explain |
+| No journal (or an unreadable one), but the remote says HOSTING(me) | rebuild the state from the remote (base = first parent) and treat it as "remote is still mine, server dead" |
+| Unreadable journal, remote not mine | keep any local changes as a `backup/…` branch, reset to the remote, carry on |
+| No journal, but the working tree has changes | same: backup branch, reset, explain |
+
+Every "Continue" or re-attach then **resumes** as described in §4.5: an immediate heartbeat first.
+
+## 7. Failure matrix
+
+| # | Scenario | Outcome |
+|---|---|---|
+| 1 | Both press Play at the same moment | One lease wins; the other re-reads and is offered **Join** |
+| 2 | Key card pulled mid-session | Desktop dead; the lock goes stale after 15 min. The friend can take over from the last save point, losing the session on the desktop, which becomes `backup/<session>` when the desktop next runs Play. Otherwise the user comes back, gets **Continue**, and loses nothing |
+| 3 | Key card pulled mid-upload | The push either landed or it didn't (CAS). Recovery resolves via `inflight` and re-pushes the identical F |
+| 4 | Network drops mid-session | Warning banner; heartbeats retry. Over 10 min → self-fencing warning |
+| 5 | MacBook lid closed while hosting | Same as #4, plus sleep detection on wake. If the friend took over meanwhile → lock lost → backup branch |
+| 6 | Original host returns after a takeover | Its next lease fails → lock lost: server stopped, session kept as `backup/<session>` |
+| 7 | Server crashes | "Save anyway?" (default yes); crash report path shown |
+| 8 | Server hangs after saving | Killed 30 s after the saved line |
+| 9 | Tool crashes while the server runs | Next Play reattaches via the journal (PID + RCON password) |
+| 10 | Local repo corrupted by a power cut | fsync settings make this unlikely; index/object repair, then re-clone |
+| 11 | Tool versions differ between the two machines | `protocol` / `tool_min_version` gate; launcher auto-updates |
+| 12 | A mod writes a huge cache file in the world | Publish refuses files over 95 MB, naming the file |
+| 13 | First run on a machine (downloads) | Heartbeats already running; UI explains the wait |
+| 14 | Joiner's mod list differs | Client mods mirrored from `pack/mods` before launching |
+| 15 | Prism open with the game running while mods are mirrored | Locked jars → "close Minecraft first" |
+| 16 | Data folder inside OneDrive/iCloud | Refused at preflight |
+| 17 | The server's `list` reply has an unexpected format (e.g. changed in a new version) | Auto-stop is switched off for that session (never stop on a guess while people may be playing); a banner asks the host to press Stop & save |
+
+## 8. Cross-platform notes
+- **Launchers**
+  - **Windows:** `Play.cmd` pulls the tool repo, finds JDK 25 explicitly (`HANDOFF_JAVA_HOME`, `state/java_home.txt`, or the newest `Program Files\Eclipse Adoptium\jdk-2*`), copies the jar to `%LOCALAPPDATA%\mc-handoff\` and starts `javaw` on the copy. Windows locks running jars, so running a copy means the next `git pull` can always replace `dist\mc-handoff.jar`. The file must keep CRLF endings (cmd.exe mis-finds labels in LF-only batch files).
+  - **macOS:** `Play.app` uses `java_home -v 25+`, absolute paths (Finder gives apps a minimal PATH), and `exec java`. `Info.plist` sets `LSAppNapIsDisabled`. The script must keep LF line endings and the exec bit.
+- **Gatekeeper** never sees the app, because it arrives via `git clone`, which leaves no quarantine flag.
+- **Text files the tool writes** use `\n` and UTC timestamps. The server's `Done` regex accepts both `1.234s` and `1,234s`.
+- **Native access:** the jar manifest declares `Enable-Native-Access: ALL-UNNAMED`, which the Windows sleep blocker (FFM) needs.
+
+## 9. Deferred (not in the PoC)
+- **History pruning:** risky, and doesn't promptly shrink GitHub storage. Repo size is monitored instead.
+- **Live checkpoints** (in case of a power cut mid-session): `save-off` → copy changed files to a staging dir → mtime check → `git --work-tree=staging add`.
+- **Setup wizard:**
+  - SSH key generation;
+  - an elevated Windows firewall rule (`profile=any`, remote 100.64.0.0/10, and removing `java.exe` block rules);
+  - Tailscale grants;
+  - Prism detection.
+- **Maintenance mode** (mod and version upgrades under the lock), **offline play** (optimistic), and **"save & shut down PC"**.
+
+## 10. Testing
+Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 36 tests, about 4 minutes on the dev laptop (mostly git process start-up on Windows).
+
+- **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing.
+- **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check.
+- **LockProtocolTests:** a real concurrent acquire race (exactly one wins); heartbeat and publish after a takeover are both rejected and leave GitHub untouched; no commit is ever reused and every session commit's parent is the base; pending pushes resolve as landed / not landed / unknown; an offline publish followed by a "restart" re-pushes the **identical** final sha; discard releases the base world with a fresh commit.
+- **ServerTests** (FakeServer as a separate JVM): readiness via RCON, players via `list`, clean stop; kill after the saved line when the server hangs; crash on start detected with its crash report; readiness can be cancelled.
+- **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess.
+- **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. It binds to loopback only.
+- **Real checks (M5):**
+  - the Fabric 26.3 server's log lines and RCON behaviour;
+  - GitHub's lease behaviour;
+  - the size of one session's push.
+
+## 11. Tailscale access (setup)
+- The friend is invited to the user's tailnet (the free Personal plan allows 6 users).
+- The user's desktop is tagged `tag:mc-host`. The friend's Mac doesn't need a tag.
+- The grants policy:
+  - lets the friend reach only `tag:mc-host` on `tcp:25565`;
+  - lets the user reach everything, including the friend's Mac when it hosts;
+  - lets each user reach their own devices.
+
+Exact policy JSON is to be written and tested with the tailnet policy tests during setup.
