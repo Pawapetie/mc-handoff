@@ -19,9 +19,9 @@ The **PoC is complete and fully tested against fakes**: a local bare repo stands
 1. ~~**The user creates empty private GitHub repos**~~ ✅ done 2026-12-12:
    - tool: `git@github.com:Pawapetie/mc-handoff.git`
    - test world: `git@github.com:Pawapetie/mc-world-test.git` (used via a `world_repo_url` override in this laptop's `local.properties`, so `config/shared.properties` stays empty until the real `mc-world` exists)
-2. **SSH key on this laptop** for GitHub: none exists yet (no `~/.ssh`). Claude asks before creating it; the user adds the public key on github.com.
+2. ~~**SSH key on this laptop**~~ ✅ done 2026-12-12: `~/.ssh/id_ed25519` (ed25519, no passphrase, comment "mc-handoff laptop", fingerprint `SHA256:jdf4fAL0r188opDBopdn9nkNzWef9wsiRpozX5HH9dI`), added to the Pawapetie GitHub account. GitHub's host key is pinned in `~/.ssh/known_hosts` (checked against the published fingerprint). Both repos were confirmed reachable and empty.
    - This key is **for the laptop only** (development and M5 tests). The desktop gets its **own** key, generated on the desktop; the friend gets one on their Mac, added to *their* GitHub account. Private keys are never copied between machines. Each one can be revoked separately on github.com.
-3. **First commit** of this tool repo, then push to `mc-handoff`. Claude asks first. Mark the Mac launcher executable: `git add --chmod=+x launchers/macos/Play.app/Contents/MacOS/play`.
+3. **First commit** ✅ `cba1328` (local, on `main`). **Next:** push to `mc-handoff` (Claude asks first).
 4. **M5 on this laptop:**
    - set `world_repo_url` to `mc-world-test`;
    - run `init-world` (real Fabric download);
