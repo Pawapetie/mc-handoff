@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-12, session 5. `docs/SETUP-mac.md` is written, with placeholders for the friend's account names. Next: fill them in, then the user and the friend follow it. See "Start here"._
+_Last updated: 2026-12-12, end of session 5. **Next session (6): the GitHub storage limit** (the user's request). See "Start here"._
 
 **Session 5 in short:**
 1. **Wrote [docs/SETUP-mac.md](SETUP-mac.md)** (the user's request). **Part A** is for the user: share `mc-handoff` and `mc-world` on GitHub, invite the friend to the tailnet, the grants policy, and `add-player`. **Part B** is for the friend: Xcode CLT (git), Temurin 25 aarch64 `.pkg`, Tailscale, their own SSH key, the invitations, Prism (instance **`SharedWorld`**, 26.3 + Fabric **0.20.1**), the clone in `~/mc-handoff`, Play.app on the Dock, `local.properties`, a three-part hand-off test, and "if something goes wrong".
@@ -17,7 +17,14 @@ _Last updated: 2026-12-12, session 5. `docs/SETUP-mac.md` is written, with place
    - All 12 real server mods are server-side, so the friend's client needs only Fabric Loader.
 5. **Not verified:** the Tailscale grant syntax and the Prism details (macOS bundle name, data folder, the instance folder named after the instance, menu names). tailscale.com and prismlauncher.org refused automated fetches. Prism's `--launch`/`--server` flags and the hand-off to a running Prism were confirmed in its source. The guide reads Prism's program name from its `Info.plist` and checks that the instance folder exists, so a wrong guess shows up as PROBLEM rather than failing silently.
 6. **Seen, not reviewed:** the real world has a session after STATUS's last entry: `c2b0762` "Session by Laptop: Sat 12 Dec, 19:12 → 19:13".
-7. **`_MrChippy_` added to `mc-world`** (`e70475a`, see "Start here"). The tool repo's doc changes aren't committed yet.
+7. **`_MrChippy_` added to `mc-world`** (`e70475a`), with the user's OK. It was `add-player`'s first real run. The first attempt was refused because a Play window was open on the laptop: the guard worked. Only `pack.properties` changed, and the lock stayed FREE.
+8. Docs committed and pushed with the user's OK: `2a33499`.
+9. **The friend's Mac is up and running ✅** (the user: "everything is up and running fine"). Claude checked `mc-world` from a scratch bare clone afterwards:
+   - `8341086` **Laptop** 19:54–19:56 local: `_MrChippy_` was whitelisted and made an operator (level 4), and **joined the laptop** over Tailscale; his player data was created.
+   - `4d1c694` **"Session by MacBook" 20:15–20:19: the first session hosted on a Mac.** Both `_MrChippy_` and `payTVgamer` played: their player data and stats changed. So the user joined the Mac, and the Mac's Play.app, server, Tailscale address and publish all worked.
+   - `886fc34` **Laptop** 20:20–20:23: both played again, so the hand-off went Mac → laptop.
+   - Lock FREE seq 68, holder Laptop. `players=payTVgamer,_MrChippy_`. The whitelist UUID `0f968890-…` is a real account (version 4). No `.DS_Store` committed.
+   - **Not reported:** whether A3 (the Tailscale policy) was saved; what caused B6's "SharedWorld instance not found"; and whether Prism opened Minecraft by itself on the Mac. Ask next time; the friend's `~/MinecraftHandoff/state/logs/` would tell.
 
 **Session 4 in short:**
 1. **Status check of the real world.** The user added real server mods themselves, through the Server mods folder on the **real world** (laptop hosting, desktop playing), and played. Checked by Claude from the laptop's real data folder, everything is healthy:
@@ -45,14 +52,16 @@ _Last updated: 2026-12-12, session 5. `docs/SETUP-mac.md` is written, with place
 5. The user ended the session there ("log it and call it a day").
 
 ## ▶ Start here next session
-1. **The friend's Mac, following [SETUP-mac.md](SETUP-mac.md):**
-   - Once the friend's names are known, replace the placeholders, or have the user fill them in as they go.
-   - The user does A1 (GitHub collaborators), A2 (tailnet invite) and A3 (the grants policy, as soon as the friend shows on the Users page). If the policy editor rejects the text, fix it from the exact error; it was written without access to Tailscale's docs.
-   - ✅ **A4 done** (2026-12-12, with the user's OK): `add-player _MrChippy_` → commit `e70475a` "Add player _MrChippy_ — Laptop" on `mc-world`. Only `pack.properties` changed (`players=payTVgamer,_MrChippy_`). Lock still FREE seq 52. The laptop's clone is still at `c2b0762`, as designed (the next Play resets it). This was its first real use. The first attempt was refused because a Play window was open on the laptop; that's the guard working.
-   - ✅ A2 done by the user: the friend is on the tailnet's Users page. No machine yet: the Mac appears only after the friend installs Tailscale and signs in (B2).
-   - **First real run of Play.app and Prism auto-launch on a Mac: expect fixes.** Likely spots: Gatekeeper on the script app (DESIGN §8 says a git clone leaves no quarantine flag), `java_home -v 25+`, the Prism paths, the `utun` Tailscale address, and the macOS firewall and local-network prompts.
-   - If the friend reports a problem, ask for the newest `~/MinecraftHandoff/state/logs/` file, or for the output of running `Play.app/Contents/MacOS/play` from Terminal.
-   - **After the first real Mac session:** check `mc-world` from a scratch clone (lock FREE, local = remote, the friend's player data, and no `.DS_Store` committed, since the world's `.gitignore` doesn't exclude it).
+1. **Session 6's task (the user, 2026-12-12): the GitHub storage limit.** Every session commits the changed world files in full, and history is never pruned (DESIGN §9, D-009), so `mc-world` only grows. Today the tool only logs the repo size and warns above 3 GB.
+   - **Baseline, end of session 5:** 13 commits (about 11 played sessions, all on 2026-12-12). A full bare clone is **59.0 MiB** (464 objects, packed); the tracked world tree is **31.6 MB**. That's roughly 5 MiB per session so far, and it grows with the explored area (3,418+ overworld chunks; no Nether or End yet). Earlier points: 5.4 MiB after the first session, and `mc-world-test` 13.2 MiB.
+   - **Check first (don't rely on memory):** GitHub's current limits and how it enforces them (per file: `max_file_mb=95` guards the 100 MB hard limit; per push; the repo-size recommendation or quota for private repos on the user's plan), and how GitHub counts storage (packed size? does it ever shrink after a force-push?).
+   - **Measure:** growth per session from `git count-objects` on a fresh clone, and which files dominate (region `.mca` files rewritten each session, `entities/`, `poi/`).
+   - **Options to weigh with the user:** squashing old history into a snapshot (a lease push of a fresh root commit; the "fresh commit" rule and D-003's single branch must still hold), a second "archive" repo, keeping only the last N sessions, or Git LFS (has its own quota). Every option must keep the lock protocol, the takeover/backup rules and D-021 intact; add a DESIGN section and a decision.
+   - **Ask before** any push that rewrites `mc-world` history.
+2. **Mac follow-ups (low priority, it works):**
+   - Ask whether **A3 (the Tailscale grants)** was saved. If not, help fill in the logins; the friend currently has the tailnet's default access to the user's devices.
+   - Ask what caused **B6's "SharedWorld instance not found"**, then make B6 find the instance by itself (for example by `name=` in `instance.cfg`), as promised to the user. Record the real Prism paths in SETUP-mac.md, and remove "never run on a real Mac" there and in DESIGN §8 once confirmed.
+   - Fill in the remaining placeholders in SETUP-mac.md (`FRIEND_GITHUB_NAME`, the Tailscale logins) if the user wants them recorded.
 2. **Still to try with 0.3.0** (whenever the user plays next): Restart server with a real settings edit (e.g. `view-distance` or `motd`, or `config/c2me.toml`). Check that the real server restarts with it, that the desktop player can rejoin, and that the session publishes it. The ports (25565, RCON 25575) must be free right after the stop: if a restart reports a bind error, add a short wait before starting again. Also: in-game commands as an operator from the desktop, and a look at the window layout.
 3. **Ask first, still unanswered:** whether to add `pawapetie` to the real world (with D-026 it would also become an operator).
 4. **Still open from session 2:**
@@ -106,7 +115,8 @@ _Last updated: 2026-12-12, session 5. `docs/SETUP-mac.md` is written, with place
   - Tailscale is now on the same tailnet, at `100.73.22.9`. It was first signed into a different account; fixed.
   - It played with TLauncher so far. **From now on the user uses the Modrinth App.**
   - **Not yet set up as a host:** no Git, Java 25, tool clone, SSH key or firewall rule there.
-- **Tailnet devices:** babel (laptop), the desktop, `iphone183` (offline 39 days). No grants for the friend yet (he isn't invited).
+- **Tailnet devices:** babel (laptop), the desktop, `iphone183` (offline 39 days), and the friend's MacBook (since session 5). The friend `_MrChippy_` is a member; whether the D-028 grants are saved is unknown.
+- **The friend's MacBook** (Apple Silicon): `machine_name=MacBook`, Prism instance `SharedWorld`, tool clone `~/mc-handoff`. Its RAM and `server_xmx` weren't reported.
 - **GitHub (user Pawapetie):**
   - `mc-handoff` (tool, pushed);
   - `mc-world-test` (test world: Fabric loader 0.20.1, installer 1.1.2, `players=pawapetie,payTVgamer`, lock FREE).
@@ -144,7 +154,7 @@ This is the order agreed with the user on 2026-12-12.
      - Size: world tree 11.7 MB; upload 5.25 MiB; whole repo 5.4 MiB.
      - `level.dat`: difficulty **hard**, hardcore off, survival, version 26.3. **Seed `7643460115318225051`** (from `world_gen_settings.dat`).
    - `pawapetie` is not in the real world's list (no answer yet). Add it with `add-player` if wanted.
-6. **The friend's Mac (Prism + PC Game Pass account).** ✅ Guide written in session 5: **[docs/SETUP-mac.md](SETUP-mac.md)**, with placeholders for the friend's names. Left to do, all in the guide:
+6. ~~**The friend's Mac (Prism + PC Game Pass account).**~~ ✅ **Up and running** (session 5): first MacBook-hosted session `4d1c694`, with hand-offs to and from the laptop (see Session 5). Guide: **[docs/SETUP-mac.md](SETUP-mac.md)**. Original list:
    - ~~`add-player _MrChippy_` (A4)~~ ✅ `e70475a`;
    - GitHub collaborator access to `mc-handoff` and `mc-world` (A1);
    - the tailnet invite and the grants policy with no tags (A2, A3; D-028);
@@ -164,9 +174,10 @@ This is the order agreed with the user on 2026-12-12.
 
 ## Milestones
 - [x] **M0–M4:** scaffolding, design, core library, server control, Play window, launchers, build (see DESIGN.md).
-- [~] **M5: real runs.**
+- [x] **M5: real runs.** All three hosts have hosted the real world.
   - Done: laptop host + real GitHub + real 26.3; the Tailscale path desktop → laptop; **a real authenticated join, with gameplay published to GitHub**.
-  - Left: the desktop as host; a real two-machine hand-off; the Mac.
+  - Also done: the desktop as host, real two-machine hand-offs (desktop ↔ laptop, then laptop ↔ **MacBook** with both players, 2026-12-12).
+  - Left: lock contention on real GitHub, the sleep blocker, and power-cut recovery on real hardware (see "Needs verification").
 
 ## Verified on real 26.3 / real GitHub / real network (2026-12-12)
 - **Server log and RCON:**
