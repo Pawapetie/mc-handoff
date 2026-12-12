@@ -1,6 +1,23 @@
 # Status
 
-_Last updated: 2026-12-12, end of session 4. Next session (5): write `docs/SETUP-mac.md` for the friend's Mac, like `SETUP-desktop.md` (the user's request). See "Start here"._
+_Last updated: 2026-12-12, session 5. `docs/SETUP-mac.md` is written, with placeholders for the friend's account names. Next: fill them in, then the user and the friend follow it. See "Start here"._
+
+**Session 5 in short:**
+1. **Wrote [docs/SETUP-mac.md](SETUP-mac.md)** (the user's request). **Part A** is for the user: share `mc-handoff` and `mc-world` on GitHub, invite the friend to the tailnet, the grants policy, and `add-player`. **Part B** is for the friend: Xcode CLT (git), Temurin 25 aarch64 `.pkg`, Tailscale, their own SSH key, the invitations, Prism (instance **`SharedWorld`**, 26.3 + Fabric **0.20.1**), the clone in `~/mc-handoff`, Play.app on the Dock, `local.properties`, a three-part hand-off test, and "if something goes wrong".
+2. **Placeholders** (the user: the friend doesn't know his account name yet): `FRIEND_GITHUB_NAME`, `FRIEND_TAILSCALE_LOGIN`, `YOUR_TAILSCALE_LOGIN`. They're listed at the top of the guide. **The friend's Minecraft name is `_MrChippy_`** (the user, 2026-12-12); it's filled in at A4.
+3. **The user decided:**
+   - **D-028:** no Tailscale tags. The friend may reach only `tcp:25565` on the user's devices. A tagged device loses its user identity, so D-006's tags would have needed extra rules for the user's own hosts.
+   - **D-029:** the Mac goes straight to the real world, with no test-world phase.
+   - DESIGN §11 and the README were updated to match.
+4. **Checked in the code for the guide:**
+   - Prism falls back gracefully when it's misconfigured: the host is told to join `localhost`, and a joiner is shown the address.
+   - `.DS_Store` files are ignored in the Server mods and Server settings folders (only `.jar` files are read, and hidden files are skipped).
+   - Spaces in `prism_exe` are fine (`Props` doesn't escape).
+   - The launcher script is mode 100755 with LF endings (`.gitattributes`).
+   - All 12 real server mods are server-side, so the friend's client needs only Fabric Loader.
+5. **Not verified:** the Tailscale grant syntax and the Prism details (macOS bundle name, data folder, the instance folder named after the instance, menu names). tailscale.com and prismlauncher.org refused automated fetches. Prism's `--launch`/`--server` flags and the hand-off to a running Prism were confirmed in its source. The guide reads Prism's program name from its `Info.plist` and checks that the instance folder exists, so a wrong guess shows up as PROBLEM rather than failing silently.
+6. **Seen, not reviewed:** the real world has a session after STATUS's last entry: `c2b0762` "Session by Laptop: Sat 12 Dec, 19:12 → 19:13".
+7. **`_MrChippy_` added to `mc-world`** (`e70475a`, see "Start here"). The tool repo's doc changes aren't committed yet.
 
 **Session 4 in short:**
 1. **Status check of the real world.** The user added real server mods themselves, through the Server mods folder on the **real world** (laptop hosting, desktop playing), and played. Checked by Claude from the laptop's real data folder, everything is healthy:
@@ -28,13 +45,14 @@ _Last updated: 2026-12-12, end of session 4. Next session (5): write `docs/SETUP
 5. The user ended the session there ("log it and call it a day").
 
 ## ▶ Start here next session
-1. **Session 5's task (the user, 2026-12-12): write `docs/SETUP-mac.md`**, a step-by-step guide for the friend's Apple Silicon MacBook, like [SETUP-desktop.md](SETUP-desktop.md). Follow that guide's structure, adapted to macOS and to the friend, who isn't technical about git: install Git and Java 25, their own GitHub key, get the Play tool, settings for this computer, network access, a test hand-off, "if something goes wrong". See step 6 below for what the Mac needs. Before writing, **ask the user:**
-   - the friend's **Minecraft Java username** (for `add-player`) and **GitHub username** (for collaborator access);
-   - whether the friend has joined the **tailnet** yet, and whether the user wants the guide to cover the Tailscale grants (`tag:mc-host`, `tcp:25565`; DESIGN §11) or do those themselves;
-   - whether the Mac should start on `mc-world-test` (like the desktop did) or go straight to the real world;
-   - **Prism:** the friend's Prism instance for 26.3 + Fabric, and its folder name (`prism_instance`).
-   - Things to get right on macOS: Xcode Command Line Tools for git (`xcode-select --install`), Temurin 25 **aarch64** `.pkg`, the tool clone **not in Documents, Desktop or iCloud** (README; `Config.dataDirProblems` checks the data folder `~/MinecraftHandoff` the same way), `Play.app` from `launchers/macos` (Gatekeeper may block an unsigned app: right-click → Open), and the macOS firewall prompt for Java ("Allow"). `Play.app` and Prism auto-launch have **never run on a real Mac**: say so, and expect fixes.
-   - Client mods are each player's own business (D-023): the guide should tell the friend to put the needed client mods in their Prism instance themselves.
+1. **The friend's Mac, following [SETUP-mac.md](SETUP-mac.md):**
+   - Once the friend's names are known, replace the placeholders, or have the user fill them in as they go.
+   - The user does A1 (GitHub collaborators), A2 (tailnet invite) and A3 (the grants policy, as soon as the friend shows on the Users page). If the policy editor rejects the text, fix it from the exact error; it was written without access to Tailscale's docs.
+   - ✅ **A4 done** (2026-12-12, with the user's OK): `add-player _MrChippy_` → commit `e70475a` "Add player _MrChippy_ — Laptop" on `mc-world`. Only `pack.properties` changed (`players=payTVgamer,_MrChippy_`). Lock still FREE seq 52. The laptop's clone is still at `c2b0762`, as designed (the next Play resets it). This was its first real use. The first attempt was refused because a Play window was open on the laptop; that's the guard working.
+   - ✅ A2 done by the user: the friend is on the tailnet's Users page. No machine yet: the Mac appears only after the friend installs Tailscale and signs in (B2).
+   - **First real run of Play.app and Prism auto-launch on a Mac: expect fixes.** Likely spots: Gatekeeper on the script app (DESIGN §8 says a git clone leaves no quarantine flag), `java_home -v 25+`, the Prism paths, the `utun` Tailscale address, and the macOS firewall and local-network prompts.
+   - If the friend reports a problem, ask for the newest `~/MinecraftHandoff/state/logs/` file, or for the output of running `Play.app/Contents/MacOS/play` from Terminal.
+   - **After the first real Mac session:** check `mc-world` from a scratch clone (lock FREE, local = remote, the friend's player data, and no `.DS_Store` committed, since the world's `.gitignore` doesn't exclude it).
 2. **Still to try with 0.3.0** (whenever the user plays next): Restart server with a real settings edit (e.g. `view-distance` or `motd`, or `config/c2me.toml`). Check that the real server restarts with it, that the desktop player can rejoin, and that the session publishes it. The ports (25565, RCON 25575) must be free right after the stop: if a restart reports a bind error, add a short wait before starting again. Also: in-game commands as an operator from the desktop, and a look at the window layout.
 3. **Ask first, still unanswered:** whether to add `pawapetie` to the real world (with D-026 it would also become an operator).
 4. **Still open from session 2:**
@@ -126,16 +144,13 @@ This is the order agreed with the user on 2026-12-12.
      - Size: world tree 11.7 MB; upload 5.25 MiB; whole repo 5.4 MiB.
      - `level.dat`: difficulty **hard**, hardcore off, survival, version 26.3. **Seed `7643460115318225051`** (from `world_gen_settings.dat`).
    - `pawapetie` is not in the real world's list (no answer yet). Add it with `add-player` if wanted.
-6. **The friend's Mac (Prism + PC Game Pass account).** Next session writes the guide (`docs/SETUP-mac.md`, see "Start here"). Needed:
-   - the friend's Java username, then `add-player <name>`;
-   - a Mac setup guide like `SETUP-desktop.md`: **the user asked for it on 2026-12-12, for session 5**;
-   - Install Xcode CLT (git), Temurin 25 (aarch64), Tailscale and Prism.
-   - Invite them to the tailnet with grants (`tag:mc-host`, `tcp:25565`).
-   - Give them an SSH key on their GitHub account and collaborator access to both repos, then clone `mc-handoff`.
-   - Set `prism_exe` and the instance in their `local.properties`.
+6. **The friend's Mac (Prism + PC Game Pass account).** ✅ Guide written in session 5: **[docs/SETUP-mac.md](SETUP-mac.md)**, with placeholders for the friend's names. Left to do, all in the guide:
+   - ~~`add-player _MrChippy_` (A4)~~ ✅ `e70475a`;
+   - GitHub collaborator access to `mc-handoff` and `mc-world` (A1);
+   - the tailnet invite and the grants policy with no tags (A2, A3; D-028);
+   - the friend's own setup (Part B) and a real hand-off on `mc-world` (D-029).
    - `Play.app` and Prism auto-launch have **never run on a real Mac**: expect fixes.
 7. **The laptop as a real host (D-019)**, set up alongside steps 4–5:
-   - Tag it `tag:mc-host`.
    - Replace the broad Java firewall rules with the Tailscale-only rule (admin; see Environment).
    - Set `machine_name=Laptop`. Consider `server_xmx=4G`: 13.7 GB RAM, Ryzen 5 6600HS.
    - Lid-close action "do nothing" on AC, or keep the lid open: the sleep blocker doesn't stop lid sleep. This is a Windows setting: ask before changing it.
@@ -175,9 +190,8 @@ This is the order agreed with the user on 2026-12-12.
 - **Prism:** not used by the user (TLauncher), so it's low priority.
 
 ## Open questions for the user
-- **The friend's Java username.** They use an Xbox Game Pass Microsoft account; confirm it's PC Game Pass or Ultimate, which includes Java Edition.
+- **The friend's names**, to replace the placeholders in SETUP-mac.md: GitHub username and Tailscale login (the Java name is known: `_MrChippy_`), plus the user's own Tailscale login as the Users page shows it. Also confirm their Game Pass is PC Game Pass or Ultimate, which includes Java Edition. Prism tells: B4 stops if the account doesn't own Java Edition.
 - Whether `pawapetie` should stay on the player list (the user's account is `payTVgamer`).
-- Whether the friend is comfortable with the Mac setup. A step-by-step guide may help.
 - How much RAM the desktop can give the server.
 
 ## Known limitations (by design, for now)

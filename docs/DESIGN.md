@@ -446,10 +446,9 @@ Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional fi
 
 ## 11. Tailscale access (setup)
 - The friend is invited to the user's tailnet (the free Personal plan allows 6 users).
-- The user's desktop **and laptop** are tagged `tag:mc-host` (either may host, D-019). The friend's Mac doesn't need a tag.
-- The grants policy:
-  - lets the friend reach only `tag:mc-host` on `tcp:25565`;
+- **No tags** (D-028). The grants policy:
   - lets the user reach everything, including the friend's Mac when it hosts;
+  - lets the friend reach only `tcp:25565` on the user's devices (only a hosting server listens there);
   - lets each user reach their own devices.
-
-Exact policy JSON is to be written and tested with the tailnet policy tests during setup.
+- The default allow-all rule is removed. The policy's `tests` accept the friend on 25565 and deny them 22, 445 and 25575 (RCON).
+- The exact policy text is in [SETUP-mac.md](SETUP-mac.md), step A3. It hasn't been saved to the real tailnet yet.

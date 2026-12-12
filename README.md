@@ -15,6 +15,8 @@ The reservation is a compare-and-swap push to GitHub, so two people can never ho
 
 ## What each computer needs (one-time)
 
+Step-by-step guides: [docs/SETUP-desktop.md](docs/SETUP-desktop.md) (Windows) and [docs/SETUP-mac.md](docs/SETUP-mac.md) (the friend's Mac, including the owner's GitHub and Tailscale steps).
+
 | | Windows | macOS (Apple Silicon) |
 |---|---|---|
 | Git | [Git for Windows](https://git-scm.com) | `xcode-select --install` in Terminal |

@@ -38,7 +38,7 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
   - the password is long, random and changes every session;
   - the Windows firewall rule opens only 25565, and only from the tailnet.
 
-**D-006 (2026-12-11): Tailscale for joining. The friend is invited into the user's tailnet and restricted by grants to `tag:mc-host` on `tcp:25565`.**
+**D-006 (2026-12-11): Tailscale for joining. The friend is invited into the user's tailnet and restricted by grants to `tag:mc-host` on `tcp:25565`.** *The tag part is superseded by D-028 (2026-12-12): the grant targets the user's devices, with no tags.*
 - **Why:** No port forwarding is needed, and it works whatever the condo ISP's NAT does.
 - **Least privilege:** The friend can't reach the user's other devices.
 
@@ -87,7 +87,7 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 - **Context:** The user wants to host on the laptop and play on the desktop, so the desktop's resources go to the game.
 - **What changes:**
   - Nothing in the lock protocol, which was never limited to two machines: each machine has its own `machine_id` and SSH key.
-  - The laptop gets `tag:mc-host` (so the friend's grant reaches it) and the Tailscale-only firewall rule.
+  - The laptop gets the Tailscale-only firewall rule. (It was also to get `tag:mc-host`; D-028 dropped the tags.)
   - Its `local.properties` is used for real hosting: no test overrides once the real world exists. Manual tests against `mc-world-test` then use a separate data folder (`-Dhandoff.dataDir=…`) so they never share a clone with the real world.
 - **Clients:** the user launches with the **Modrinth App** (Play can't start it: it hosts or joins and shows the address). The friend uses **Prism**, signed in with a PC Game Pass Microsoft account (a real Java licence, so D-018 holds).
 - **Risk noted (the user chose not to add a desktop-side "safe to leave" display, 2026-12-12):** when the laptop hosts and the user plays on the desktop, "Safe to leave" appears on the laptop, not the desktop. Pulling the key card before it does leaves the laptop on battery with no router: the upload waits, and the lock goes stale after 15 min.
@@ -167,3 +167,14 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
   - **Snapshots never move mid-session.** "Waiting" during a session is computed against the world copy without writing (`pendingAgainst`), so a lost or discarded session leaves its changes pending in the folders rather than silently dropping them.
   - The tool's **managed settings** can't be changed there (online-mode per D-018, whitelist, port, RCON), and `level-name` joins them: only `server/world/` is saved, so another name would play a world that is never uploaded. Values Minecraft can't read are refused for the keys we know; unknown keys pass.
 - **Why a folder, not a form:** it covers every setting and every mod's config without the tool knowing them, and matches the drag-and-drop folder the user chose for mods (D-023).
+
+**D-028 (2026-12-12): The friend's Tailscale access is limited by account, not by tags: the friend may reach `tcp:25565` on the user's devices, and nothing else.**
+- **Context:** D-006 planned to tag the desktop and laptop `tag:mc-host`. In Tailscale, a tagged device loses its user identity, so traffic *from* the tagged desktop or laptop would no longer match rules written for the user. It would then need extra rules to reach the other host and the friend's Mac when the Mac hosts, and tagging also turns off key expiry on those devices.
+- **Choice (the user picked it, 2026-12-12):** three grants and no tags. The user reaches everything; the friend reaches only `tcp:25565` on the user's devices; everyone reaches their own devices. The policy's `tests` pin this down: the friend is accepted on 25565 and denied on 22, 445 and RCON's 25575. The text is in [SETUP-mac.md](SETUP-mac.md) step A3.
+- **Why it's enough:** only a hosting Minecraft server listens on 25565, so "25565 on any of the user's devices" gives the friend the same reach as "25565 on tagged hosts". The user's own devices, their phone included, need no changes.
+- **Not verified:** the grant syntax was written from memory. Tailscale's docs couldn't be fetched from this session, and the policy editor validates on save.
+
+**D-029 (2026-12-12): The friend's Mac starts on the real world, with no test-world phase.**
+- **Context:** the desktop practised on `mc-world-test` first. Play.app and Prism auto-launch have never run on a Mac.
+- **Choice (the user picked it, 2026-12-12):** fewer steps for the friend. The guide's hand-off test (Mac hosts, then the user hosts, then the Mac hosts with the user joining) runs on `mc-world`.
+- **Risk accepted:** a Mac-only bug could keep the real world reserved until it goes stale (15 min) or block the friend until it's fixed. Lease pushes and the damaged-world guard (D-021) still protect the world's history.
