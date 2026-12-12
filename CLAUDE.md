@@ -12,7 +12,7 @@ This folder is the **tool repo**: Java source, docs and launchers. The world its
 ## Hard constraints (do not design around these without asking the user)
 - **Host A is the user's Windows desktop** in a condo. Pulling the room key card cuts all power instantly, router included, so it can never be always-on and there's no Wake-on-LAN.
 - **Host B is the friend's Apple Silicon MacBook Pro.** They mostly play alone while A is off. Everything must work on **Windows and macOS**.
-- **Dev machine:** this Lenovo laptop (Windows, Wi-Fi). It has **Oracle Java 8 first on PATH: never rely on `java` from PATH.** JDK 25 is at `C:\Program Files\Eclipse Adoptium\jdk-25*`.
+- **Host C / dev machine:** this Lenovo laptop (Windows, Wi-Fi, battery). It's also a real host (D-019): the user may host here and play on the desktop. It has **Oracle Java 8 first on PATH: never rely on `java` from PATH.** JDK 25 is at `C:\Program Files\Eclipse Adoptium\jdk-25*`.
 - **Minecraft 26.3 needs Java 25.** The 26.x world layout changed (`dimensions/minecraft/...`, `players/data/`), so treat the world folder as a black box.
 - **The user decided:**
   - GitHub for storage (not Syncthing);

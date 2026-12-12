@@ -1,69 +1,135 @@
 # Status
 
-_Last updated: 2026-12-12 (session 1)._
+_Last updated: 2026-12-12 (session 2)._
+
+## ▶ Start here next session
+**Step 1 is done: the first real join worked and the session reached GitHub.** The next action is **step 2** (commit the pending docs, after asking), then step 3 (`add-player`). The ordered list is under "Next steps".
+
+**Launchers (user decision, 2026-12-12):**
+- **The user** launches with the **Modrinth App**, not TLauncher or Prism. Play can't start Modrinth, so it hosts and shows the address, and the user opens Modrinth and joins `localhost`. Once mods exist, a `client_mods_dir` setting should copy `pack/mods` into the Modrinth profile's `mods` folder. Check Modrinth's real folder layout before building that.
+- **The friend** launches with **Prism** (already supported: `--launch <instance> --server`), signed in with an **Xbox Game Pass Microsoft account**. That's a real Java licence only on **PC Game Pass / Game Pass Ultimate**, not console-only Game Pass, and it lasts only while subscribed. That satisfies D-018. Their Java username is still unknown.
+
+**The user's Java account is `payTVgamer`** (UUID `a7a288c1-b779-4949-926c-9a97af0e34d7`). `pawapetie` is also on the list and is a real account (`8b8a384e-…`); ask whether to keep it.
+
+**Answer the user gave to "testing or ready?":** still testing. It's a working prototype, not yet for everyday use.
 
 ## Where we are
-**2026-12-12: first real session done.** On this laptop, against `mc-world-test` on real GitHub, with a real Fabric 26.3 server:
-- Play decided "host", reserved the world, started the server, whitelisted `pawapetie` (the UUID resolved, so it's a real Java account), auto-stopped after the 3-min test grace, saved and uploaded. The lock ended FREE, and the GitHub tip equalled the local tip.
-- **Timings:** 6 s from Play to reserved; first server start 22 s including the first-run download; stop under 1 s; upload about 11 s.
-- **Size:** a fresh world is 2.2 MB (four overworld region files). That session's upload was 0.22 MB compressed. Ignored, never uploaded: `libraries` 45 MB, `versions` 26 MB, `.fabric` 61 MB.
+- **Code:** PoC complete. `tool\build.ps1 test` → **37 passed, 0 failed** (about 4.5 min). Pushed to `mc-handoff`: last commit `1a4e836`.
+- **Real runs on this laptop**, against `mc-world-test` with a real Fabric 26.3 server (2026-12-12):
+  1. **Session 1** (init + first host): reserved in 6 s, the server ready in 22 s including the first-run download, auto-stopped (3-min test grace), saved, uploaded and released. A fresh world is 2.2 MB, and the upload was 0.22 MB compressed.
+  2. **Session 2:** started through the real `Play.cmd` launcher. The desktop couldn't connect (it wasn't on the tailnet yet). The user stopped it with Stop & save: clean publish.
+  3. **Session 3:** the desktop reached the server over Tailscale, but the server answered `Failed to verify username!`. TLauncher was using an offline profile, not the Microsoft account. The user stopped it with Stop & save: clean publish.
+  4. **Session 4 (04:21–04:28 UTC), the first real join ✅:**
+     - Play went from decide HOST to acquire to server ready in 9 s. Then `whitelist add payTVgamer` ran from `pack.properties`.
+     - `payTVgamer` joined from the desktop (`100.73.22.9`, online-mode authenticated), played for 21 s and left.
+     - Auto-stop came 5 min 22 s after they left (5-min grace plus the 30-s poll). The stop was CLEAN, and SAVING and the publish were APPLIED (8 s).
+     - **Commit `23c3150`** (local = remote, working tree clean, lock FREE seq 41) contains:
+       - the four overworld region files, which grew from 0.5 MB to 3 MB each (chunks generated around spawn);
+       - new `entities/` and `poi/` regions;
+       - `players/data/<uuid>.dat`, stats and advancements;
+       - `whitelist.json` with both names.
+     - **Upload:** 5.5 MiB compressed, with a 12.1 MB world tree. The whole `mc-world-test` history is now 13.2 MiB.
+     - The `Prism not configured` warning is expected on the laptop.
+- **Manual change to `mc-world-test`, and an incident (2026-12-12 ~04:18 UTC):**
+  - Claude added `payTVgamer` to `players=` by hand.
+  - The first commit (`99c7f27`) came from a `--no-checkout` clone with an empty index, so it **deleted every file except `pack.properties`**. It was live on GitHub for about 2 min.
+  - It was fixed with fresh commit `881d515`: the `c82d765` tree plus the one-line change, sent as a lease push expecting `99c7f27`, and checked against `c82d765`.
+  - The laptop's clone never fetched the broken tip.
+  - **Lesson:** don't hand-edit the world repo; build `add-player` (step 3).
+- **Uncommitted local change made by the user** (2026-12-12 01:31): `world-template/server/server.base.properties` sets `online-mode=false` and `enforce-whitelist=false`.
+  - **It has no effect.** The template is only read by `init-world` for new worlds, and Play pins `online-mode=true` / `enforce-whitelist=true` in the generated `server.properties` (D-018).
+  - Claude did not commit it. Suggest reverting it before `init-world` of the real world.
+- **The STATUS.md updates are not committed yet.** Ask the user before committing and pushing them.
 
-The **PoC is complete and fully tested against fakes**: a local bare repo stands in for GitHub and a FakeServer for Minecraft. It has **not yet run against real GitHub or a real Fabric 26.3 server**; that's M5.
-
-`tool\build.ps1 test` → **36 passed, 0 failed** (about 4 min). That covers the whole Play flow: host, auto-stop, publish, hand-over, join, takeover, lock lost mid-session, power-cut Continue and Discard, a server that won't start, and an unreadable player list (never auto-stops on a guess). See DESIGN.md §10.
-
-## Milestones
-- [x] **M0:** scaffolding: `git init`, CLAUDE.md, README, STATUS, DECISIONS, `.gitattributes` and `.gitignore`.
-- [x] **M1:** DESIGN.md (lock protocol, state machine, recovery, failure matrix) and DECISIONS D-001…D-016.
-- [x] **M2:** core library and tests: git ops, LockProtocol, Journal, Recovery, Decider.
-- [x] **M3:** server process (RCON, log tail, readiness, players, auto-stop, kill after the saved line, crash detection), sleep blocker, mod mirroring, TCP probe, Prism launch.
-- [x] **M4:** Swing Play window, `init-world`, `status`, Windows and macOS launchers, build scripts.
-- [ ] **M5:** real run (needs the user; see Next steps).
+## Environment (as of 2026-12-12)
+- **Laptop** (dev machine and current test host, and a **real host** from now on, D-019; 13.7 GB RAM, Ryzen 5 6600HS, battery):
+  - Tailscale name **babel**, `100.83.7.41`, logged in as `pawapetie@…`. Its Wi-Fi LAN IP is `192.168.1.101` (profile Public).
+  - JDK: `C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`.
+  - Data folder `C:\Users\mands\MinecraftHandoff\`. Its `state\local.properties` has `machine_name=Laptop (dev)`, `server_xmx=2G`, `world_repo_url=git@github.com:Pawapetie/mc-world-test.git` and `eula_accepted=true`; the short test timers were removed.
+  - The world clone is in `world\`. Logs are in `state\logs\` (`tool-<date>.log`, `server-console.log`).
+  - **Firewall:** the user clicked *Allow* on the Java prompt, so there are inbound **Allow** rules "OpenJDK Platform binary" (TCP+UDP) for that `java.exe` on **Private and Public**. That's broader than needed. **To do (admin):** replace them with a Tailscale-only rule (`-RemoteAddress 100.64.0.0/10`, port 25565; see README).
+- **Desktop:**
+  - Tailscale is now on the same tailnet, at `100.73.22.9`. It was first signed into a different account; fixed.
+  - It played with TLauncher so far. **From now on the user uses the Modrinth App.**
+  - **Not yet set up as a host:** no Git, Java 25, tool clone, SSH key or firewall rule there.
+- **Tailnet devices:** babel (laptop), the desktop, `iphone183` (offline 39 days). No grants for the friend yet (he isn't invited).
+- **GitHub (user Pawapetie):**
+  - `mc-handoff` (tool, pushed);
+  - `mc-world-test` (test world: Fabric loader 0.20.1, installer 1.1.2, `players=pawapetie,payTVgamer`, lock FREE).
+  - The real `mc-world` doesn't exist yet. `config/shared.properties` `world_repo_url` is still empty on purpose.
+- **Laptop SSH key:** `~/.ssh/id_ed25519` ("mc-handoff laptop", `SHA256:jdf4fAL0r188opDBopdn9nkNzWef9wsiRpozX5HH9dI`), added to the Pawapetie account. GitHub's host key is pinned in `known_hosts`. **For the laptop only:** the desktop and the friend each get their own key.
 
 ## Next steps (in order)
-1. ~~**The user creates empty private GitHub repos**~~ ✅ done 2026-12-12:
-   - tool: `git@github.com:Pawapetie/mc-handoff.git`
-   - test world: `git@github.com:Pawapetie/mc-world-test.git` (used via a `world_repo_url` override in this laptop's `local.properties`, so `config/shared.properties` stays empty until the real `mc-world` exists)
-2. ~~**SSH key on this laptop**~~ ✅ done 2026-12-12: `~/.ssh/id_ed25519` (ed25519, no passphrase, comment "mc-handoff laptop", fingerprint `SHA256:jdf4fAL0r188opDBopdn9nkNzWef9wsiRpozX5HH9dI`), added to the Pawapetie GitHub account. GitHub's host key is pinned in `~/.ssh/known_hosts` (checked against the published fingerprint). Both repos were confirmed reachable and empty.
-   - This key is **for the laptop only** (development and M5 tests). The desktop gets its **own** key, generated on the desktop; the friend gets one on their Mac, added to *their* GitHub account. Private keys are never copied between machines. Each one can be revoked separately on github.com.
-3. ~~**First commit and push**~~ ✅ done 2026-12-12: `main` is on `git@github.com:Pawapetie/mc-handoff.git` (origin, tracking).
-4. **M5 on this laptop:**
-   - set `world_repo_url` to `mc-world-test`;
-   - run `init-world` (real Fabric download);
-   - press Play with a real Fabric 26.3 server: confirm the log lines, RCON, the stop and the first-run download time;
-   - check the Play window visually;
-   - measure one session's push size;
-   - simulate a power cut (kill the tool and server mid-session) and check the recovery dialog.
-5. **Prism on this laptop** (Claude asks before installing) to test the automatic client launch and the `mmc-pack.json` version check.
-6. **Friend's Mac:** test `Play.app`: Java 25 via `java_home`, git via Xcode CLT, the Tailscale `utun` IP, the "allow incoming connections" prompt, App Nap, and `caffeinate`.
+This is the order agreed with the user on 2026-12-12.
+1. ~~**Check that a played session reaches GitHub**~~ ✅ done (session 4 above).
+2. ~~**Commit and push the pending docs**~~ ✅ done 2026-12-12, approved by the user, who also had the template edit reverted. The commit also records D-019 (the laptop as a third host).
+3. **An `add-player <name>` command** (and maybe `remove-player`). It edits `players=` with a fresh lease commit through the tool's git queue, only when the lock is FREE, so nobody hand-edits the world repo again. Update DESIGN.md §2 (whitelist) and add tests.
+4. **Desktop as host.**
+   - Install Git for Windows and Temurin 25, create the desktop's own SSH key, and clone `mc-handoff`.
+   - Fill in `local.properties`: point it at `mc-world-test` while testing; set `server_xmx` to suit the desktop's RAM (still unknown).
+   - Add the Tailscale-only firewall rule.
+   - Then hand the world **desktop → laptop → desktop**.
+   - Ask before every install or key creation.
+5. **The real world:**
+   - The user creates an empty private `mc-world` (no branch protection).
+   - Run `init-world --players payTVgamer,<friend>`.
+   - Set `world_repo_url` in `config/shared.properties`, then commit and push (ask first).
+   - Remove the laptop's `world_repo_url` override.
+6. **The friend's Mac (Prism + PC Game Pass account):**
+   - Install Xcode CLT (git), Temurin 25 (aarch64), Tailscale and Prism.
+   - Invite them to the tailnet with grants (`tag:mc-host`, `tcp:25565`).
+   - Give them an SSH key on their GitHub account and collaborator access to both repos, then clone `mc-handoff`.
+   - Set `prism_exe` and the instance in their `local.properties`.
+   - `Play.app` and Prism auto-launch have **never run on a real Mac**: expect fixes.
+7. **The laptop as a real host (D-019)**, set up alongside steps 4–5:
+   - Tag it `tag:mc-host`.
+   - Replace the broad Java firewall rules with the Tailscale-only rule (admin; see Environment).
+   - Set `machine_name=Laptop`. Consider `server_xmx=4G`: 13.7 GB RAM, Ryzen 5 6600HS.
+   - Lid-close action "do nothing" on AC, or keep the lid open: the sleep blocker doesn't stop lid sleep. This is a Windows setting: ask before changing it.
+   - Once the real world exists: remove the test overrides, and run manual tests against `mc-world-test` in a separate data folder (`-Dhandoff.dataDir=…`).
+   - **Proposed, not decided:** the joiner's Play window keeps watching the lock after launching and shows "Laptop is still saving, don't pull the key card" until it says "Saved: safe to leave". Without it, the user at the desktop has to look at the laptop's window.
+   - Also: dev work happens on this machine, so build and test before hosting the real world with new code.
+8. **Mods:**
+   - the mod list goes into `pack/mods`;
+   - a `client_mods_dir` setting copies `pack/mods` into the user's **Modrinth** profile `mods` folder.
+9. **Optional:** a way to change shared server settings outside a session.
 
-## Verified on real 26.3 / real GitHub (2026-12-12)
-- `Done (3.980s)! For help, type "help"` is matched. RCON is up at the same moment (`RCON running on 0.0.0.0:25575`).
-- `list` is parsed without problems. `whitelist add` works over RCON.
-- **26.3 does NOT print "All dimensions are saved".** The shutdown marker is now `Thread RCON Listener stopped` (D-017).
-- Lease pushes over SSH to GitHub work: acquire, heartbeats, SAVING and the final publish all landed as fresh commits.
-- An empty server logs "Server empty for 60 seconds, pausing". RCON keeps working while it's paused.
+## Milestones
+- [x] **M0–M4:** scaffolding, design, core library, server control, Play window, launchers, build (see DESIGN.md).
+- [~] **M5: real runs.**
+  - Done: laptop host + real GitHub + real 26.3; the Tailscale path desktop → laptop; **a real authenticated join, with gameplay published to GitHub**.
+  - Left: the desktop as host; a real two-machine hand-off; the Mac.
+
+## Verified on real 26.3 / real GitHub / real network (2026-12-12)
+- **Server log and RCON:**
+  - `Done (3.980s)! For help, type "help"` is matched. RCON is up at the same moment (`RCON running on 0.0.0.0:25575`).
+  - `list` parses, and `whitelist add` works over RCON (`pawapetie` resolved to a real UUID).
+  - **26.3 does NOT print "All dimensions are saved".** The shutdown marker is now `Thread RCON Listener stopped` (D-017).
+  - An empty server logs "Server empty for 60 seconds, pausing". RCON keeps working.
+- **GitHub:** lease pushes over SSH work: acquire, heartbeats, SAVING and the final publish all landed as fresh commits.
+- **`init-world`'s real download** from meta.fabricmc.net works.
+- **The Windows launcher** `Play.cmd` works end to end: it finds JDK 25 (not the Java 8 on PATH) and runs a copy of the jar.
+- **Tailscale address detection:** the tool found `100.83.7.41` (interface "Tailscale Tunnel") and published it as `join_address`. The desktop connected to it.
+- **Online-mode** rejects an unauthenticated client (`Failed to verify username`), as intended.
+- **A player added later** (`payTVgamer` in `players=`) is whitelisted by the next host. They can join, and their player data, world changes and the auto-stop all end up in one clean publish.
 
 ## Needs verification (assumptions in the code)
 - **Lock contention on real GitHub:** a real two-machine race and takeover; only tested locally so far.
-- **Prism.**
-  - That `--launch <instance> --server host:port` works on 26.3.
-  - The macOS data directory (`~/Library/Application Support/PrismLauncher`).
-  - The `mmc-pack.json` component UIDs (`net.minecraft`, `net.fabricmc.fabric-loader`).
-- **Windows sleep blocker (FFM).** It runs in the tests without errors, but nothing has yet checked that it actually holds the machine awake. Check with `powercfg /requests` while hosting.
-- **`init-world` download path** (meta.fabricmc.net). The tests use `--no-download`.
-- **The Swing window** has not been looked at on screen yet; the tests use a scripted UI.
+- **Windows sleep blocker (FFM):** confirm it holds the machine awake with `powercfg /requests` while hosting.
+- **Power-cut recovery on real hardware:** kill the tool and the server mid-session and check the recovery dialog.
+- **The Swing window:** the user has used it, with no complaints, but there has been no deliberate review of its look.
+- **Prism:** not used by the user (TLauncher), so it's low priority.
 
 ## Open questions for the user
-- **The friend has no purchased Java account (2026-12-12).** `online-mode` stays on (D-018), so he needs his own account before he can join or host. Then add his username to `players=` in the world repo's `pack.properties`.
-- **Launchers.** The user plays with **TLauncher**, not Prism; the friend's launcher is unknown. TLauncher has no "launch and connect" command, so Play would host and show the address while the player opens the game by hand. **Proposed small change (not done):** a `client_mods_dir` setting so Play copies the shared mods into a non-Prism launcher's mods folder.
-- Your username: `pawapetie` ✅ (whitelisted in `mc-world-test`).
-- How much RAM the desktop can give the server (`server_xmx`, default 4G).
-- The Prism instance name, and the mod list for `pack/mods`.
-- Is the friend comfortable installing Git, Java 25, Tailscale and Prism, and cloning a repo? A short step-by-step guide for them may be worth writing.
+- **The friend's Java username.** They use an Xbox Game Pass Microsoft account; confirm it's PC Game Pass or Ultimate, which includes Java Edition.
+- Whether `pawapetie` should stay on the player list (the user's account is `payTVgamer`).
+- Whether the friend is comfortable with the Mac setup. A step-by-step guide may help.
+- How much RAM the desktop can give the server.
+- The mod list for `pack/mods`, if any.
 
 ## Known limitations (by design, for now)
-- Corrupt git objects aren't repaired automatically; the error is shown.
-- No history pruning: repo size is logged and warned above 3 GB.
-- No mid-session checkpoints: a power cut loses nothing (Continue), but a takeover means the absent host's session survives only as their local backup branch.
-- The deferred items in DESIGN.md §9: setup wizard, maintenance mode, offline play, save & shut down.
+- **Shared server settings** (`server.base.properties` in the world repo) can only be changed **while hosting**. Edits made while Play isn't running are set aside as a `backup/…` branch at the next Play.
+- **Corrupt git objects** aren't repaired automatically; the error is shown.
+- **No history pruning:** repo size is logged and warned above 3 GB.
+- **No mid-session checkpoints:** after a takeover, the absent host's session survives only as their local backup branch.
+- **Deferred** (DESIGN.md §9): setup wizard, maintenance mode, offline play, save & shut down.

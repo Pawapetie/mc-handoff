@@ -82,3 +82,12 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 - **Context:** The friend doesn't have a purchased account, and the user asked whether the server could let him join anyway. Claude declined to set the tool up to run without account checks.
 - **Why:** Turning off account checks is how unlicensed copies are played. It would also remove identity checks, so anyone who can reach the server could join under any name, including the owner's, and the whitelist would only check names.
 - **Consequence:** The friend needs his own Java account before he can join or host. Nothing else in the design changes; he's added via `players=` in `pack.properties`.
+
+**D-019 (2026-12-12): The user's Lenovo laptop is a third real host, as well as the dev machine.**
+- **Context:** The user wants to host on the laptop and play on the desktop, so the desktop's resources go to the game.
+- **What changes:**
+  - Nothing in the lock protocol, which was never limited to two machines: each machine has its own `machine_id` and SSH key.
+  - The laptop gets `tag:mc-host` (so the friend's grant reaches it) and the Tailscale-only firewall rule.
+  - Its `local.properties` is used for real hosting: no test overrides once the real world exists. Manual tests against `mc-world-test` then use a separate data folder (`-Dhandoff.dataDir=…`) so they never share a clone with the real world.
+- **Clients:** the user launches with the **Modrinth App** (Play can't start it: it hosts or joins and shows the address). The friend uses **Prism**, signed in with a PC Game Pass Microsoft account (a real Java licence, so D-018 holds).
+- **Risk noted:** when the laptop hosts and the user plays on the desktop, "Safe to leave" appears on the laptop, not the desktop. Pulling the key card before it does leaves the laptop on battery with no router: the upload waits, and the lock goes stale after 15 min.

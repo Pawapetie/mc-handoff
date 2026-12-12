@@ -9,6 +9,7 @@
 |---|---|
 | The user's Windows desktop loses **all power** (router included) when the key card is pulled | It can't be an always-on server, and no other device in that room can be one either |
 | The friend's MacBook is often asleep or away | It can't be the always-on node either |
+| The user's laptop (also the dev machine) can host while the user plays on the desktop (D-019) | Any number of hosts; nothing assumes exactly two machines |
 | Both want the **same modded world** (Java 26.3, Fabric) | The world must move between machines, and only one may host at a time |
 | No cloud *hosting* | A private GitHub repo is accepted as **storage only** |
 
@@ -33,6 +34,7 @@
   └──────────────────────┬────────────────────┘   └───────────────────┬──────────────────┘
                          └──────── Tailscale (100.x), tcp:25565 ────────┘
 ```
+The user's **laptop** is a third host, set up like the desktop (D-019). Clients: Modrinth App on the user's machines (no auto-launch: Play shows the address), Prism on the friend's Mac.
 
 - **Tool repo (`mc-handoff`).** This folder. Each player clones it once.
   - The launcher runs `git pull --ff-only` on the tool repo **before** starting the JVM, so the tool updates itself without "file in use" problems.
@@ -69,7 +71,7 @@ server/world/...             whatever Minecraft writes: treated as a black box
 
 **Whitelist:** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready, the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json` (case-insensitive), so the server resolves the real account UUIDs. To let a new player in, add their name to `players=` in the world repo; the next host adds them.
 
-**Per-machine overrides:** any key from `config/shared.properties` may also be set in a machine's `state/local.properties`, which wins. This is for testing only (e.g. the dev laptop points `world_repo_url` at `mc-world-test` and shortens `first_join_grace_min`); the lock thresholds must stay the same on both real machines.
+**Per-machine overrides:** any key from `config/shared.properties` may also be set in a machine's `state/local.properties`, which wins. This is for testing only (e.g. the dev laptop points `world_repo_url` at `mc-world-test` and shortens `first_join_grace_min`); the lock thresholds must stay the same on all real machines. Once the real world exists, a machine that is also a real host (the laptop) runs such tests in a separate data folder (`-Dhandoff.dataDir=…`), never by pointing its real clone at another repo.
 
 **Mods:** Fabric Loader itself skips mods built for the other side (`"environment": "client"` on a server). So all of `pack/mods` goes to both sides, minus `server_exclude` / `client_exclude` for mods that mislabel themselves.
 
@@ -318,6 +320,7 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 | 15 | Prism open with the game running while mods are mirrored | Locked jars → "close Minecraft first" |
 | 16 | Data folder inside OneDrive/iCloud | Refused at preflight |
 | 17 | The server's `list` reply has an unexpected format (e.g. changed in a new version) | Auto-stop is switched off for that session (never stop on a guess while people may be playing); a banner asks the host to press Stop & save |
+| 18 | Key card pulled while the **laptop** hosts | The laptop runs on battery, but the router is dead: it behaves like #4. Upload or heartbeats wait for the network. If nobody takes over, the session uploads when power returns; if the friend takes over after 15 min, it becomes `backup/<session>` (#6). The laptop must not sleep (lid open, or lid action "do nothing") |
 
 ## 8. Cross-platform notes
 - **Launchers**
@@ -353,7 +356,7 @@ Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional fi
 
 ## 11. Tailscale access (setup)
 - The friend is invited to the user's tailnet (the free Personal plan allows 6 users).
-- The user's desktop is tagged `tag:mc-host`. The friend's Mac doesn't need a tag.
+- The user's desktop **and laptop** are tagged `tag:mc-host` (either may host, D-019). The friend's Mac doesn't need a tag.
 - The grants policy:
   - lets the friend reach only `tag:mc-host` on `tcp:25565`;
   - lets the user reach everything, including the friend's Mac when it hosts;
