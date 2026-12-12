@@ -35,4 +35,7 @@ public interface Ui {
 
     /** Ask the player to accept the Minecraft EULA (once per computer). */
     boolean confirmEula();
+
+    /** The Server mods folder was synced; a window may refresh what it shows about it. */
+    default void serverModsChanged() { }
 }

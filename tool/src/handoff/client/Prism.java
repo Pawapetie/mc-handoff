@@ -36,16 +36,6 @@ public final class Prism {
 
     public Path instanceDir() { return dataDir == null || instanceId.isBlank() ? null : dataDir.resolve("instances").resolve(instanceId); }
 
-    /** The instance's game directory: newer Prism uses "minecraft", older ".minecraft". */
-    public Path gameDir() {
-        Path i = instanceDir();
-        if (Files.isDirectory(i.resolve("minecraft"))) return i.resolve("minecraft");
-        if (Files.isDirectory(i.resolve(".minecraft"))) return i.resolve(".minecraft");
-        return i.resolve("minecraft");
-    }
-
-    public Path modsDir() { return gameDir().resolve("mods"); }
-
     /** Problems if the instance's Minecraft / Fabric Loader versions don't match the pack (empty = OK). */
     public List<String> versionProblems(String mcVersion, String loaderVersion) {
         List<String> problems = new ArrayList<>();

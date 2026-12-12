@@ -57,7 +57,7 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 **D-010 (2026-12-11): After a power cut, a recovered world is published only after Minecraft has loaded it and stopped cleanly ("Continue playing").**
 - **Why:** This avoids writing our own NBT/region validator, and Minecraft's own load is the best integrity check.
 
-**D-011 (2026-12-11): One mod list (`pack/mods`) is shipped to both server and client, with exclude lists.**
+**D-011 (2026-12-11): One mod list (`pack/mods`) is shipped to both server and client, with exclude lists.** *Superseded by D-023 (2026-12-12): `pack/mods` is the server's list only.*
 - **Why:** Fabric Loader already skips mods for the other side. Routing on the `environment` field ourselves would be extra code for little gain.
 
 **D-012 (2026-12-11): The self-fencing warning is a banner in the Play window, not a modal dialog.**
@@ -128,3 +128,20 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
   - Desktop: the user runs the one-time block in `docs/SETUP-desktop.md` (renames `world` to `world-test-old` and drops its `world_repo_url` line).
 - **World settings (user, 2026-12-12):** random seed, survival, **hard** difficulty. `world-template/server/server.base.properties` now defaults to `difficulty=hard`. `mc-world`'s initial commit is `51717cd`.
 - **Players:** `init-world --players payTVgamer` only. `pawapetie` was left out because the user hasn't said whether to keep it: adding later is one command, removing isn't built (D-020).
+
+**D-023 (2026-12-12): Server mods are changed by drag and drop in a "Server mods" folder that holds the full list. Changes are applied only when hosting, after a confirmation, and are kept only if the server starts with them. Client mods are never synced.**
+- **Context:** the user wants mods managed without commands ("installing mods these days is a matter of drag-and-drop") and without hand-editing the world repo. They said syncing clients is a bad idea, because client and server mods differ.
+- **Choice (the user picked each option, 2026-12-12):**
+  - **A full-list folder**, `~/MinecraftHandoff/server-mods/`, not a drop-box that empties itself. Adding, updating and removing all work by dragging and deleting files, like any mods folder.
+  - **Three-way sync** against `state/server-mods.synced`: untouched files follow the shared list, the player's changes stay pending (DESIGN §3.1). A missing folder or snapshot never reads as removals.
+  - **Applied only by a host**, between the reset to the tip and the acquire, after a confirmation that lists the changes and warns. They're copied into `pack/mods` once the lock is ours, and reach GitHub only with the session's final publish. So the session commit is the one path that changes mods, with no new kind of write to the world repo.
+  - **Checks:** certain problems stop the changes (not a mod, Forge/Quilt, client-only, over 95 MB, two versions of one mod). Version and dependency checks only warn, because our predicate parsing may be wrong: a mod that really can't load makes the server fail to start, which releases the world unchanged and keeps the change pending. A new file with the mod id of an untouched shared file replaces it (update by dropping in the new version).
+  - **No client sync.** Play no longer copies `pack/mods` into the Prism instance (the user chose to stop it). `client_exclude` is no longer read. Prism still launches and joins.
+- **Why not commands, or a Modrinth lookup:** the user rejected commands. A download feature can come later on top of the folder (it would just put files there).
+- **Not done:** Minecraft / Fabric Loader version upgrades; telling exactly which mods players need on their side (a jar's `environment: "*"` doesn't say), so the dialog gives a general reminder.
+
+**D-024 (2026-12-12): The Play window opens on a start screen (Play, Server mods), and also accepts `.jar` files dropped onto it.**
+- **Context:** Play used to start the moment its window opened, which left no moment to change mods first.
+- **Choice (the user, 2026-12-12):** the window waits on a start screen with **Play** and **Server mods**, plus a line with the number of mod changes waiting. That costs one extra click per Play. Each press runs a fresh controller, so after a run the window offers **Play again** as well as **Close**. Dropped `.jar` files are copied (never moved) into the Server mods folder; other files are skipped.
+- **Consequence:** an unfinished session (not uploaded, or a power cut) is no longer resumed as soon as Play opens; the start screen says so, and pressing Play resumes it.
+

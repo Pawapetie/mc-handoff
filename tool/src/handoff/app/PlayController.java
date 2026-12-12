@@ -1,6 +1,5 @@
 package handoff.app;
 
-import handoff.client.ModMirror;
 import handoff.client.Net;
 import handoff.client.Prism;
 import handoff.core.Config;
@@ -17,6 +16,9 @@ import handoff.lock.LockInfo;
 import handoff.lock.LockProtocol;
 import handoff.lock.PushOutcome;
 import handoff.lock.Staleness;
+import handoff.mods.ModMirror;
+import handoff.mods.ModPlan;
+import handoff.mods.ServerMods;
 import handoff.server.ServerFiles;
 import handoff.server.ServerLog;
 import handoff.server.ServerProcess;
@@ -70,6 +72,9 @@ public final class PlayController implements Runnable {
     private WorldRepo repo;
     private LockProtocol lock;
     private Pack pack = Pack.parse("");
+    private final ServerMods mods;
+    /** Server mod changes the player confirmed for this session (applied once the lock is ours), or null. */
+    private ModPlan modsToApply;
 
     private volatile Stage stage = Stage.STARTING;
     private final AtomicBoolean stopRequested = new AtomicBoolean();
@@ -95,6 +100,7 @@ public final class PlayController implements Runnable {
         this.ui = ui;
         this.clock = clock;
         this.log = log;
+        this.mods = new ServerMods(cfg.serverModsDir(), cfg.serverModsSnapshot());
     }
 
     // ------------------------------------------------------------------ signals from the UI
@@ -440,6 +446,7 @@ public final class PlayController implements Runnable {
             log.warn("unexpected local changes before hosting; backed up as " + name);
         }
         repo.resetHardClean(tip);
+        modsToApply = planServerMods();
         String joinAddress = !cfg.joinAddressOverride.isBlank() ? cfg.joinAddressOverride
                 : Net.tailscaleIPv4().map(ip -> ip + ":" + cfg.serverPort).orElse("");
         if (joinAddress.isEmpty())
@@ -511,13 +518,24 @@ public final class PlayController implements Runnable {
     private List<String> prepare(Path serverDir) throws Exception {
         ui.status("Preparing…", "Copying mods and settings.");
         Files.createDirectories(serverDir);
-        Path packMods = cfg.worldDir.resolve("pack").resolve("mods");
+        Path packMods = cfg.packModsDir();
+        if (modsToApply != null) {
+            try {
+                mods.applyTo(modsToApply.changes, modsToApply.autoRemoved, packMods);
+                log.info("server mod changes applied: " + modsToApply.lines);
+            } catch (ServerMods.ChangedMeanwhileException e) {
+                log.warn("server mods folder changed after the check: " + e.getMessage());
+                releaseUnchanged();
+                throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
+                        "Your Server mods folder changed (" + e.getMessage() + ") while Play was starting. "
+                                + "Press Play again to see the new changes.");
+            }
+        }
         ModMirror.mirrorExact(packMods, serverDir.resolve("mods"), pack.serverExclude());
 
         Prism prism = prism();
         if (prism.configured()) {
             for (String p : prism.versionProblems(pack.mcVersion(), pack.fabricLoader())) ui.banner(p);
-            syncClientMods(prism, packMods);
         } else {
             log.warn("Prism not configured: " + prism.whatIsMissing());
         }
@@ -548,22 +566,55 @@ public final class PlayController implements Runnable {
                 "-jar", "fabric-server-launch.jar", "nogui");
     }
 
-    private void syncClientMods(Prism prism, Path packMods) throws Exception {
-        while (true) {
-            try {
-                ModMirror.Report rep = ModMirror.mirrorManaged(packMods, prism.modsDir(), pack.clientExclude());
-                if (rep.copied() + rep.removed() > 0)
-                    log.info("client mods: " + rep.copied() + " copied, " + rep.removed() + " removed");
-                for (String w : rep.warnings()) ui.banner(w);
-                return;
-            } catch (ModMirror.LockedException e) {
-                int c = ui.choose("Close Minecraft first",
-                        "Minecraft is open and is using the mod files, so they can't be updated (" + e.getMessage()
-                                + "). Close Minecraft (the game window), then press Try again.",
-                        List.of("Try again", "Skip"), 0);
-                if (c != 0) { ui.banner("Your mods weren't updated: you may not be able to join if they differ."); return; }
-            }
+    // ------------------------------------------------------------------ server mods folder (DESIGN.md §3.1)
+
+    /**
+     * Before reserving the world: sync the Server mods folder with the shared list just checked out and, if the
+     * player changed it, check the changes and ask. Returns the plan to apply once the lock is ours, or null.
+     */
+    private ModPlan planServerMods() throws Exception {
+        ModPlan plan;
+        try {
+            List<ServerMods.Change> pending = mods.refresh(cfg.packModsDir());
+            if (pending.isEmpty()) return null;
+            plan = ModPlan.build(cfg.packModsDir(), mods.folder(), pending, pack.mcVersion(), pack.fabricLoader(),
+                    cfg.maxFileBytes);
+        } catch (IOException e) {
+            log.warn("could not read the Server mods folder: " + e);
+            ui.banner("Couldn't read your Server mods folder (" + e.getMessage() + "), so mod changes were skipped this time.");
+            return null;
+        } finally {
+            ui.serverModsChanged();
         }
+        log.info("server mod changes: " + plan.lines + " problems=" + plan.problems + " warnings=" + plan.warnings);
+        if (plan.hasProblems()) {
+            int c = ui.choose("Some server mods can't be added", plan.problemText(), List.of("Play without them", "Cancel"), 0);
+            if (c != 0) throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
+                    "Fix the files in your Server mods folder, then press Play again.");
+            return null;
+        }
+        int c = ui.choose("Server mod changes", plan.summary(), List.of("Apply and play", "Play without them", "Cancel"), 0);
+        if (c == 0) return plan;
+        if (c == 1) return null;
+        throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
+                "Your Server mods folder is as you left it. Press Play when you're ready.");
+    }
+
+    /** Sync the Server mods folder with the world copy's shared list. Returns how many changes are still waiting. */
+    private int refreshServerMods() {
+        try {
+            return mods.refresh(cfg.packModsDir()).size();
+        } catch (IOException e) {
+            log.warn("could not sync the Server mods folder: " + e);
+            return 0;
+        } finally {
+            ui.serverModsChanged();
+        }
+    }
+
+    private static String waitingNote(int changes) {
+        return changes <= 0 ? "" : "\n\n" + changes + (changes == 1 ? " change" : " changes")
+                + " in your Server mods folder will be added the next time you host.";
     }
 
     private void serverFailedToStart(ServerProcess.Ready r) throws Exception {
@@ -584,7 +635,11 @@ public final class PlayController implements Runnable {
             case TIMEOUT -> "It took too long to start.";
             default -> "It stopped while starting (often a mod problem).";
         };
-        throw new Finish(Ui.Tone.BAD, "The server didn't start", why + " The world was released, unchanged.\n\nLast lines:\n" + last);
+        String modsNote = modsToApply == null ? "" : "\n\nThis session was changing the server mods ("
+                + String.join("; ", modsToApply.lines) + "), which is the likely cause. Those changes are still in your "
+                + "Server mods folder: undo or fix the one causing trouble there, then press Play again.";
+        throw new Finish(Ui.Tone.BAD, "The server didn't start",
+                why + " The world was released, unchanged." + modsNote + "\n\nLast lines:\n" + last);
     }
 
     /** Add every player listed in pack.properties who isn't on the whitelist yet (e.g. a friend added later). */
@@ -694,8 +749,10 @@ public final class PlayController implements Runnable {
                                 + "add it to the world repo's .gitignore, then press Play again.");
         }
         publishWithRetries(discard);
+        int waiting = refreshServerMods();
         throw new Finish(Ui.Tone.GOOD, "✅ Saved to GitHub — safe to leave",
-                "The world is uploaded and free for your friend. You can close this window and turn off the computer.");
+                "The world is uploaded and free for your friend. You can close this window and turn off the computer."
+                        + waitingNote(waiting));
     }
 
     /** Release the lock without changing the world (used when a session fails before the server ran). */
@@ -817,17 +874,17 @@ public final class PlayController implements Runnable {
 
     private void join(String tip, LockInfo l) throws Exception {
         String who = l.holderName.isBlank() ? "your friend" : l.holderName;
-        repo.resetHardClean(tip);   // up-to-date pack/mods for the client
+        repo.resetHardClean(tip);
+        String note = waitingNote(refreshServerMods());   // the folder shows what the host's server runs
         Prism prism = prism();
         if (!prism.configured())
             throw new Finish(Ui.Tone.NEUTRAL, who + " is hosting right now",
-                    "Open Minecraft and join this server address:\n\n" + l.joinAddress);
+                    "Open Minecraft and join this server address:\n\n" + l.joinAddress + note);
         for (String p : prism.versionProblems(pack.mcVersion(), pack.fabricLoader())) ui.banner(p);
-        syncClientMods(prism, cfg.worldDir.resolve("pack").resolve("mods"));
         prism.launch(l.joinAddress);
         throw new Finish(Ui.Tone.GOOD, "Joining " + who + "'s world",
                 "Minecraft is starting and will connect to " + who + "'s server (" + l.joinAddress
-                        + "). You can close this window.");
+                        + "). You can close this window." + note);
     }
 
     // ------------------------------------------------------------------ heartbeats (DESIGN.md §4.5)

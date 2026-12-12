@@ -15,6 +15,9 @@ import java.util.concurrent.TimeUnit;
 public final class ScriptedUi implements Ui {
     public final List<String> events = Collections.synchronizedList(new ArrayList<>());
     public final List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    /** Dialog title → its message (last one shown with that title). */
+    public final Map<String, String> messages = Collections.synchronizedMap(new LinkedHashMap<>());
+    public volatile int serverModsChanged;
     private final Map<String, String> answers = new LinkedHashMap<>();
     private final CountDownLatch done = new CountDownLatch(1);
     public volatile Tone tone;
@@ -34,6 +37,7 @@ public final class ScriptedUi implements Ui {
 
     @Override public int choose(String title, String message, List<String> options, int defaultIndex) {
         asked.add(title);
+        messages.put(title, message);
         events.add("choose: " + title + " " + options);
         for (var e : answers.entrySet()) {
             if (title.contains(e.getKey())) {
@@ -60,6 +64,16 @@ public final class ScriptedUi implements Ui {
     }
 
     @Override public boolean confirmEula() { return true; }
+
+    @Override public void serverModsChanged() { serverModsChanged++; }
+
+    /** The message of the dialog whose title contains {@code titlePart}. */
+    public String message(String titlePart) {
+        synchronized (messages) {
+            for (var e : messages.entrySet()) if (e.getKey().contains(titlePart)) return e.getValue();
+        }
+        throw new AssertionError("no dialog titled '" + titlePart + "'; asked: " + asked);
+    }
 
     public void await(Duration timeout) throws InterruptedException {
         if (!done.await(timeout.toMillis(), TimeUnit.MILLISECONDS))

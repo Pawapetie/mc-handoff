@@ -77,13 +77,14 @@ public final class Main {
                     JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        PlayWindow window = new PlayWindow();
-        PlayController controller = new PlayController(cfg, window, Clock.SYSTEM, log);
-        window.bind(controller);
+        // The window opens on a start screen; each press of Play runs a fresh controller (D-024).
+        PlayWindow window = new PlayWindow(cfg);
+        window.bind(() -> new PlayController(cfg, window, Clock.SYSTEM, log));
         log.addListener(window::log);
-        Runtime.getRuntime().addShutdownHook(new Thread(controller::emergencyStop, "shutdown-hook"));
-        Thread t = new Thread(controller, "play-controller");
-        t.start();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            PlayController c = window.controller();
+            if (c != null) c.emergencyStop();
+        }, "shutdown-hook"));
     }
 
     private static void status(Config cfg) throws Exception {

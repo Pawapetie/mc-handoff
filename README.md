@@ -1,12 +1,13 @@
 # Play: a shared Minecraft world without a server
 
-Two friends, one modded **Minecraft Java 26.3 / Fabric** world, and no always-on server. The world lives in a private GitHub repo. Whoever wants to play double-clicks **Play**:
+Two friends, one modded **Minecraft Java 26.3 / Fabric** world, and no always-on server. The world lives in a private GitHub repo. Whoever wants to play opens **Play** and presses the **Play** button:
 
 - **Nobody is playing:** Play downloads the latest world, reserves it, starts the server and opens Minecraft. When everyone has left, it stops the server, uploads the world and says **"✅ Saved to GitHub — safe to leave"**.
 - **Your friend is playing:** Play opens Minecraft and connects you to their server.
 - **Your friend is saving:** Play waits and carries on by itself.
 - **Your friend's computer went off mid-session:** Play explains, and lets you take over from the last saved world. Their unsaved session is kept as a backup on their computer.
 - **Your own computer lost power mid-session:** next time, Play offers *Continue playing* (nothing is lost) or *Discard*.
+- **You want different server mods:** click **Server mods** (or drop `.jar` files onto the Play window) and change the folder like any mods folder. The next time you host, Play lists your changes and asks before adding them (see below).
 
 The reservation is a compare-and-swap push to GitHub, so two people can never host at once, even when both press Play at the same moment. The full design is in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -50,7 +51,17 @@ On a Mac, click **Allow** when macOS asks whether Java may accept incoming conne
    ```
    java -jar dist/mc-handoff.jar init-world --players YourName,FriendName
    ```
-   Use the Java 25 `java`, not an older one on PATH. This picks the latest stable Fabric loader for 26.3, adds the Fabric server launcher, and uploads the empty world skeleton. Put shared mods in the world repo's `pack/mods/`.
+   Use the Java 25 `java`, not an older one on PATH. This picks the latest stable Fabric loader for 26.3, adds the Fabric server launcher, and uploads the empty world skeleton. Add server mods afterwards with the Server mods folder (below).
+
+### Server mods
+The **Server mods** button in the Play window opens `~/MinecraftHandoff/server-mods`, which holds the server's full mod list:
+- **add** a mod: put its Fabric `.jar` there (or drop it onto the Play window);
+- **update** one: put the new `.jar` there; the old version is replaced automatically;
+- **remove** one: delete its `.jar`.
+
+Nothing changes until you press Play and **host**. Play then lists your changes, warns about anything odd (wrong Minecraft version, a missing required mod, removing a mod deletes its blocks from the world) and asks: *Apply and play*, *Play without them* or *Cancel*. Files that can't run on a server (Forge, client-only mods, half-downloaded files) are refused with an explanation. The changes are kept only if the server starts with them; then every host uses them, and everyone's folder follows. If your friend is hosting, your changes wait for your own next session.
+
+These are **server** mods only. Your own game's mods (minimaps, shaders…) stay in your launcher; mods that add blocks, items or creatures must be in both places.
 
 ### Adding a player
 Do this when nobody is playing, with the Play window closed, on a computer that has pressed Play at least once:

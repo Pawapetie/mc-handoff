@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * Modes (arguments): {@code crash} (exit 1 at start with a crash report), {@code hang} (never exit after
  * saving), {@code slow} (3 s before Done), {@code oddlist} ("list" replies in an unknown format).
+ * A mod whose file name contains "crashes-server" in {@code mods/} also crashes it at start, like a broken mod.
+ * On stop it records the mods it ran with in {@code world/data/mods.txt}.
  * RCON commands: list, stop, whitelist add NAME, fake join NAME, fake leave NAME.
  */
 public final class FakeServer {
@@ -44,7 +46,7 @@ public final class FakeServer {
         int rconPort = p.getInt("rcon.port", 25575);
         String pw = p.get("rcon.password", "");
         say("Starting minecraft server version 26.3 (fake)");
-        if (modes.contains("crash")) {
+        if (modes.contains("crash") || mods().stream().anyMatch(m -> m.contains("crashes-server"))) {
             Files.createDirectories(dir.resolve("crash-reports"));
             Files.writeString(dir.resolve("crash-reports").resolve("crash-" + System.nanoTime() + "-server.txt"),
                     "---- Minecraft Crash Report ----\n// fake crash\n", StandardCharsets.UTF_8);
@@ -141,6 +143,7 @@ public final class FakeServer {
             Files.write(world.resolve("region").resolve("r.0.0.mca"), ("region " + Instant.now()).getBytes(StandardCharsets.UTF_8));
             Files.writeString(world.resolve("data").resolve("sessions.txt"), "session " + ProcessHandle.current().pid() + "\n",
                     StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            Files.writeString(world.resolve("data").resolve("mods.txt"), String.join("\n", mods()) + "\n", StandardCharsets.UTF_8);
             Files.writeString(world.resolve("session.lock"), "lock");   // must be ignored by git
             say("ThreadedAnvilChunkStorage: All dimensions are saved");
         } catch (IOException e) {
@@ -150,6 +153,17 @@ public final class FakeServer {
         if (modes.contains("hang")) return;   // like a Fabric server that never exits after saving
         System.out.flush();
         System.exit(0);
+    }
+
+    /** Jar names in ./mods, sorted. */
+    private static List<String> mods() {
+        Path dir = Path.of("mods");
+        if (!Files.isDirectory(dir)) return List.of();
+        try (var s = Files.list(dir)) {
+            return s.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".jar")).sorted().toList();
+        } catch (IOException e) {
+            return List.of();
+        }
     }
 
     private static void send(OutputStream out, int id, int type, String body) throws IOException {

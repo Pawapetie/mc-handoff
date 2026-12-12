@@ -1,32 +1,37 @@
 # Status
 
-_Last updated: 2026-12-12, end of session 2. Next session (3): make mods and server settings easy to manage._
+_Last updated: 2026-12-12, session 3. Next: try the Server mods folder with real mods, then server settings._
 
 ## ▶ Start here next session
-**Steps 1–5 are done (2026-12-12).** The real world `mc-world` is live and has had its first real session (desktop, `2c42fe0`).
+**Session 3 (2026-12-12) built the Server mods folder (D-023) and the start screen (D-024).** The user's session-3 goal was "improving the system, make it more easily manageable, mostly in terms of installing mods and editing the server settings". Mods are done in code; settings are next.
 
-**Session 3 focus (the user's words): "improving the system, make it more easily manageable, mostly in terms of installing mods and editing the server settings".**
-1. **First, ask about step 6.** The user and the friend planned to set up the friend's Mac together on the evening of 2026-12-12, possibly without Claude. Record what was done, finish what's missing (see step 6), and fix anything `Play.app` needed on the real Mac.
-2. **How things work today:**
-   - **Mods:** `pack/mods/*.jar` in the world repo is the one list. The host mirrors it into `server/mods`, and a Prism client gets it mirrored before launch. The user's **Modrinth App** profile isn't mirrored.
-   - **Server settings:** `server/server.base.properties` in the world repo. Play pins `online-mode`, the whitelist and RCON in the generated `server.properties` (D-018). They can only be changed **while hosting**; edits outside a session become a `backup/…` branch.
-   - **There's no supported way to add a mod or change a setting.** Hand-editing the world repo is forbidden (CLAUDE.md, D-020, D-021).
-3. **Starting ideas (not decided, discuss with the user first):**
-   - **One shared "admin edit" path:** generalise `add-player`'s mechanism (D-020) to several files. It would build one fresh commit (the tip's tree plus added, replaced or removed paths), lease-push it and decide from `ls-remote`, retrying if the world moved. It would refuse unless the world is FREE, intact (D-021) and the right world (D-022).
-   - **Settings:** `settings show` and `settings set key=value`.
-     - Refuse pinned keys: `online-mode`, `white-list`, `enforce-whitelist`, `enable-rcon`, `rcon.*`, `server-port`.
-     - Validate the common keys (difficulty, gamemode, view distance, pvp, max players, motd and so on).
-     - Changes take effect at the next host start.
-   - **Mods:** `mods list`, `mods add`, `mods remove`.
-     - `add` would take a Modrinth slug or URL (via `api.modrinth.com`: a version for 26.3 + Fabric, sha512 checked, required dependencies offered) or a local `.jar`.
-     - Warn that world-generation mods only affect chunks not yet generated; the world already has terrain.
-     - Keep jars under the 95 MB limit and watch the repo size.
-   - **Clients:** a `client_mods_dir` setting so Play mirrors `pack/mods` into the user's **Modrinth** profile `mods` folder (check Modrinth's real folder layout first). Prism already works.
-   - **Maybe a "Manage" window** in the Swing tool over the same commands, so the friend can use it without a terminal.
-4. **Still open from session 2:**
+1. **Ask first about step 6** (the friend's Mac): it was asked in session 3 but not answered.
+2. **What was built in session 3** (all tested with fakes, **not yet with a real Fabric server or real mods**):
+   - The Play window opens on a **start screen** with **Play** and **Server mods**, plus a line saying how many mod changes are waiting. After a run it offers **Play again** and **Close**. Unfinished sessions now resume when Play is pressed, not when the window opens.
+   - **Server mods folder** `~/MinecraftHandoff/server-mods/`: the full server mod list. Drag in to add, drop a new version to update (same mod id replaces the old file), delete to remove. Jars dropped onto the window are copied there.
+   - On **Host**, Play syncs the folder (three-way, `state/server-mods.synced`), checks the changes, and asks **[Apply and play] [Play without them] [Cancel]**:
+     - refused outright: not a mod, Forge/Quilt, client-only, over 95 MB, two versions of one mod;
+     - warnings only: wrong Minecraft / Fabric Loader version, missing required mod, unreadable mod info, and removals ("deletes its blocks").
+   - Confirmed changes go into `pack/mods` after the lock is taken and reach GitHub only with the final publish. If the server doesn't start, the world is released unchanged and the changes stay pending. Joining never applies changes.
+   - **Play no longer copies mods into Prism** (the user's call): client mods are each player's own business. `client_exclude` is ignored.
+   - Tool version **0.2.0**. Tests: **57**, see "Where we are".
+3. **Next steps for mods:**
+   - **Real check** on this laptop with the **test data folder** (`-Dhandoff.dataDir=C:\Users\mands\MinecraftHandoff-test`, world `mc-world-test`), never the real one:
+     - drop **Fabric API** for 26.3 (and maybe one simple server-side mod) into its `server-mods`, press Play, apply;
+     - check that the real Fabric server starts with them, that Modrinth joins, that the session publishes them, and that a second Play is quiet;
+     - then try a deliberately wrong jar (a 1.21 mod) to see the real "didn't start" message.
+     - That needs Modrinth downloads, so ask the user which mods they actually want.
+   - Then do the same on the real world when the user is ready.
+   - Not built: downloading from Modrinth by name, telling exactly which mods players need on their side, Minecraft/Fabric version upgrades.
+4. **Server settings (the other session-3 goal), not started.** The earlier idea (`settings show` / `settings set` commands) predates the user's "no commands, drag and drop" preference. **Ask how they'd like to edit settings** before designing. Ideas to offer:
+   - a **Server settings** button on the start screen that opens a small form (difficulty, game mode, view distance, PvP, max players, MOTD), applied like mods: only when hosting, confirmed, kept with the session's publish;
+   - or an editable `server-settings.properties` file next to the mods folder, synced the same three-way way.
+   - Either way, keep refusing the pinned keys (`online-mode`, whitelist, RCON, port: D-018) and validate values.
+5. **Still open from session 2:**
    - step 7, laptop hosting chores: firewall tightening, lid setting, `tag:mc-host`;
    - the desktop's RAM, and whether a Windows Firewall prompt appeared there;
    - whether to add `pawapetie` to the real world.
+6. Session 3's work (code, docs, `dist/mc-handoff.jar`) was committed to `main` and pushed with the user's OK (2026-12-12). Every Play launcher picks it up on its next `git pull`, so the desktop gets the start screen the next time Play opens.
 
 **Launchers (user decision, 2026-12-12):**
 - **The user** launches with the **Modrinth App**, not TLauncher or Prism. Play can't start Modrinth, so it hosts and shows the address, and the user opens Modrinth and joins `localhost`. Once mods exist, a `client_mods_dir` setting should copy `pack/mods` into the Modrinth profile's `mods` folder. Check Modrinth's real folder layout before building that.
@@ -37,7 +42,7 @@ _Last updated: 2026-12-12, end of session 2. Next session (3): make mods and ser
 **Answer the user gave to "testing or ready?":** still testing. It's a working prototype, not yet for everyday use.
 
 ## Where we are
-- **Code:** PoC complete, plus `add-player`, the damaged-world guard and the same-world check (2026-12-12). `tool\build.ps1 test` → **48 passed, 0 failed** (333 s, 2026-12-12).
+- **Code:** PoC complete, plus `add-player`, the damaged-world guard and the same-world check (2026-12-12), plus the **Server mods folder and start screen** (session 3, D-023/D-024). `tool\build.ps1 test` → **57 passed, 0 failed** (2026-12-12, session 3).
 - **Real runs on this laptop**, against `mc-world-test` with a real Fabric 26.3 server (2026-12-12):
   1. **Session 1** (init + first host): reserved in 6 s, the server ready in 22 s including the first-run download, auto-stopped (3-min test grace), saved, uploaded and released. A fresh world is 2.2 MB, and the upload was 0.22 MB compressed.
   2. **Session 2:** started through the real `Play.cmd` launcher. The desktop couldn't connect (it wasn't on the tailnet yet). The user stopped it with Stop & save: clean publish.
@@ -128,7 +133,10 @@ This is the order agreed with the user on 2026-12-12.
    - Once the real world exists: remove the test overrides, and run manual tests against `mc-world-test` in a separate data folder (`-Dhandoff.dataDir=…`).
    - **Proposed, not decided:** the joiner's Play window keeps watching the lock after launching and shows "Laptop is still saving, don't pull the key card" until it says "Saved: safe to leave". Without it, the user at the desktop has to look at the laptop's window.
    - Also: dev work happens on this machine, so build and test before hosting the real world with new code.
-8. **Session 3: managing mods and server settings** (see "Start here"). This covers the old step 8, Mods + `client_mods_dir`, and step 9, changing settings outside a session.
+8. **Session 3: managing mods and server settings** (see "Start here").
+   - ✅ Mods: the Server mods folder (D-023) and start screen (D-024), built and tested with fakes. A real check with real mods is next.
+   - Server settings: not started; ask the user how they want to edit them.
+   - `client_mods_dir` (copying mods into Modrinth) was dropped: the user doesn't want client mods synced.
 
 ## Milestones
 - [x] **M0–M4:** scaffolding, design, core library, server control, Play window, launchers, build (see DESIGN.md).
@@ -162,10 +170,13 @@ This is the order agreed with the user on 2026-12-12.
 - Whether `pawapetie` should stay on the player list (the user's account is `payTVgamer`).
 - Whether the friend is comfortable with the Mac setup. A step-by-step guide may help.
 - How much RAM the desktop can give the server.
-- The mod list for `pack/mods`, if any.
+- Which server mods they want (for the real check of the Server mods folder).
+- How they'd like to edit server settings (form in the Play window, or a settings file).
 
 ## Known limitations (by design, for now)
 - **Shared server settings** (`server.base.properties` in the world repo) can only be changed **while hosting**. Edits made while Play isn't running are set aside as a `backup/…` branch at the next Play.
+- **Server mod changes** apply only when the person who made them hosts. If only the friend hosts for a while, the user's changes wait in the user's folder.
+- **Players' own mods** aren't managed: Minecraft names any missing mods when it refuses a join.
 - **Corrupt git objects** aren't repaired automatically; the error is shown.
 - **No history pruning:** repo size is logged and warned above 3 GB.
 - **No mid-session checkpoints:** after a takeover, the absent host's session survives only as their local backup branch.

@@ -43,7 +43,8 @@ The user's **laptop** is a third host, set up like the desktop (D-019). Clients:
   - It has a single branch, `main`, and **must not have branch protection or rulesets**, because the tool needs leased force pushes.
 - **Per-machine data:** `~/MinecraftHandoff/`.
   - `world/` is the world repo clone, and the server runs in `world/server/`.
-  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag), `session.journal`, logs and the `tmp/` indexes.
+  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag), `session.journal`, `server-mods.synced` (§3.1), logs and the `tmp/` indexes.
+  - `server-mods/` is the player's **Server mods folder** (§3.1).
   - The tool **refuses** to run if this path is inside OneDrive or iCloud, because those sync clients would fight git over the files.
 - **Tailscale.** Players join each other over the tailnet. The host's 100.x address is found with Java `NetworkInterface` (range 100.64.0.0/10) and published in the lock, so the other player can join automatically.
   - Access policy: the friend is invited and restricted by **grants**, so they can only reach `tag:mc-host` on `tcp:25565` (see §11).
@@ -52,10 +53,10 @@ The user's **laptop** is a third host, set up like the desktop (D-019). Clients:
 
 ```
 lock.properties              who is hosting (see §4)
-pack.properties              mc_version, fabric_loader, java_min, protocol, tool_min_version, client_exclude, server_exclude
+pack.properties              mc_version, fabric_loader, java_min, protocol, tool_min_version, server_exclude, players
 .gitattributes               "* -text"   → no line-ending conversion, everything byte-exact
 .gitignore                   allowlist for server/ (below)
-pack/mods/*.jar              the ONE mod list (copied to server/mods and to the Prism instance)
+pack/mods/*.jar              the server's mod list (copied to server/mods; changed only via the Server mods folder, §3.1)
 server/fabric-server-launch.jar
 server/server.base.properties   shared settings; the tool GENERATES server/server.properties from it
 server/whitelist.json, ops.json, banned-*.json
@@ -85,7 +86,28 @@ server/world/...             whatever Minecraft writes: treated as a black box
 
 **Per-machine overrides:** any key from `config/shared.properties` may also be set in a machine's `state/local.properties`, which wins. This is for testing only (e.g. the dev laptop points `world_repo_url` at `mc-world-test` and shortens `first_join_grace_min`); the lock thresholds must stay the same on all real machines. Once the real world exists, a machine that is also a real host (the laptop) runs such tests in a separate data folder (`-Dhandoff.dataDir=…`), never by pointing its real clone at another repo.
 
-**Mods:** Fabric Loader itself skips mods built for the other side (`"environment": "client"` on a server). So all of `pack/mods` goes to both sides, minus `server_exclude` / `client_exclude` for mods that mislabel themselves.
+### 3.1 Server mods (D-023)
+`pack/mods` holds the **server's** mods only. Before each start the host copies it to `server/mods` (minus `server_exclude`). It is **never copied into a player's game**: client mods and server mods differ, and each player installs their own (mods that add blocks, items or creatures go in both places). The old `client_exclude` key is ignored.
+
+**The Server mods folder** (`~/MinecraftHandoff/server-mods/`) is how players change that list. It's a normal folder holding the full list: drag a `.jar` in to add a mod, drop in a new version to update one, delete a `.jar` to remove one. The Play window has a **Server mods** button that opens it, and `.jar` files dropped onto the window are copied into it (D-024). A `How this folder works.txt` file in it explains this.
+
+**Three-way sync.** `state/server-mods.synced` records what the folder held after its last sync (SHA-256 per file). At every sync, against the world copy's `pack/mods` as checked out:
+- a file the player **didn't touch** (folder = snapshot) follows the shared list: copied in, updated or deleted;
+- a file the player **added, replaced or deleted** stays as it is, and is a **pending change** (folder ≠ shared list);
+- the snapshot becomes the shared list. The folder is written first and the snapshot last, so an interrupted sync only leaves changes that already match the shared list, which aren't pending.
+- **A missing folder, or a missing or unreadable snapshot, never reads as "every mod deleted".** The folder is refilled; without a snapshot, only files present in both count as synced, so extra files are additions and missing ones are copied in.
+
+Syncs happen: before reserving the world (Host, below); when joining (so the folder shows what the host's server runs); and after "Safe to leave". Opening the folder when it doesn't exist fills it from the world copy, but only when no session is running or unfinished.
+
+**Applying changes (Host only).** After resetting to the remote tip and before acquiring the lock:
+1. Sync; if nothing is pending, carry on.
+2. Read each new or replaced jar's `fabric.mod.json` (no mod code is loaded) and build the plan:
+   - **problems** stop the changes, all of them together: not a zip ("still downloading?"), not a mod, a Forge/NeoForge or Quilt mod, a client-only mod (`"environment": "client"`), over the 95 MB file limit, or two files with the same mod id;
+   - **a new file with the same mod id as an untouched shared file is an update:** the old file is removed with it;
+   - **warnings** are shown and the player decides: a definite mismatch with the world's Minecraft or Fabric Loader version (Fabric version predicates; anything unusual counts as "can't tell" and isn't shown), a required mod that isn't there (ids, `provides` and bundled jar-in-jar ids all count), an unreadable `fabric.mod.json`, and, for removals, *"Removing a mod deletes its blocks, items and creatures from the world."*
+3. Ask. With problems: **[Play without them] [Cancel]**. Otherwise a list (*Add / Update / Replace / Remove*) with the warnings: **[Apply and play] [Play without them] [Cancel]**. Cancel ends Play with nothing changed (the lock was never taken). "Play without them" hosts the shared list; the changes stay pending.
+4. Once the lock is ours (Prepare), copy the confirmed changes into `pack/mods`, checking each copied file against the hash that was shown. If a file changed meanwhile, release the world unchanged and say "press Play again".
+5. The changes are part of the session: **they reach GitHub only with the final publish**, after the server ran with them. If the server doesn't start, the world is released unchanged, the message names the session's mod changes as the likely cause, and they stay pending in the folder. Joining never applies changes; the joiner is told they wait for their next hosted session.
 
 **Git config on every world clone (set by the tool):**
 
@@ -168,18 +190,21 @@ history:  ... ── T(FREE) ── S(HOSTING) ⇢ S′(HOSTING, hb) ⇢ S″(SA
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Preflight
+    [*] --> StartScreen
+    StartScreen --> Preflight: Play pressed
     Preflight --> Recovery: journal exists / unreadable / remote says HOSTING(me)
     Preflight --> Read: clean
     Recovery --> Hosting: reattach (server still alive)
     Recovery --> Starting: "Continue playing"
     Recovery --> Read: discarded / resolved / backed up
     Read --> Decide
-    Decide --> Acquire: FREE
+    Decide --> ModChanges: FREE
+    ModChanges --> Acquire: none / Apply / Play without them
+    ModChanges --> [*]: Cancel (nothing changed)
     Decide --> Join: HOSTING(other), online, port reachable
     Decide --> Wait: SAVING(other) / server starting
     Decide --> TakeoverDialog: HOSTING(other), not responding / offline
-    TakeoverDialog --> Acquire: Take over
+    TakeoverDialog --> ModChanges: Take over
     TakeoverDialog --> Join: Join anyway
     Acquire --> Decide: lease rejected (someone was faster)
     Acquire --> Starting: lock is mine (heartbeats start NOW)
@@ -198,6 +223,7 @@ stateDiagram-v2
 
 ### 5.2 Step by step
 
+0. **Start screen (D-024).** The window opens and waits, with **Play** and **Server mods** (§3.1), a line saying how many server mod changes are waiting, and a note if the last session isn't finished. Each press of Play runs a fresh controller; afterwards the window offers **Play again** and **Close**.
 1. **Guard and preflight.** A single-instance file lock (`state/tool.lock`) comes first. Then these checks, each with a plain-language fix:
    - **Java ≥ 25.** The tool reuses *its own JVM* for the server and never uses `java` from PATH.
    - **git present.** On a Mac, `xcode-select -p` is checked before touching `/usr/bin/git`.
@@ -216,7 +242,7 @@ stateDiagram-v2
    |---|---|
    | FREE | **Host** |
    | HOSTING/SAVING by **me** | → Recovery (never join myself) |
-   | HOSTING by other, online, TCP probe of `join_address` OK | **Join**: mirror client mods, run Prism `--launch <id> --server <addr>` |
+   | HOSTING by other, online, TCP probe of `join_address` OK | **Join**: sync the Server mods folder, run Prism `--launch <id> --server <addr>` |
    | HOSTING by other, online, probe fails | "Friend's server is starting or unreachable" [Retry] [Cancel] |
    | SAVING by other, under 15 min | "Friend is saving…" (re-checks automatically) |
    | HOSTING by other, not responding or offline (or SAVING over 15 min) | **Takeover dialog** [Take over] [Join anyway] [Cancel] |
@@ -225,11 +251,12 @@ stateDiagram-v2
 5. **Host.**
    - **Check there's no unpublished local work**; any found gets backed up first.
    - Reset to `origin/main`, then `git clean -fd`. The clean matters: it removes stale region files from an old fork, while leaving ignored files such as libraries alone.
+   - **Server mod changes** (§3.1): sync the folder, check, ask. Nothing is written to the world copy yet.
    - **Acquire**, and start heartbeats **immediately**. The first run can spend minutes downloading.
    - **Prepare:**
+     - copy the confirmed server mod changes into `pack/mods` (§3.1 step 4);
      - mirror `pack/mods` to `server/mods`;
-     - mirror client mods into the Prism instance (only tool-managed files; fail clearly if the game is open and the jars are locked; warn about duplicate mod IDs);
-     - check the instance's MC and loader versions;
+     - if Prism is configured, check the instance's MC and loader versions (mods in the player's game are left alone);
      - generate `server.properties` and `eula.txt` (the EULA is accepted once per machine, explicitly).
 6. **Run.**
    - **Server process:** `<java> -Xmx<cfg> -Dstdout.encoding=UTF-8 -jar fabric-server-launch.jar nogui`.
@@ -250,7 +277,7 @@ stateDiagram-v2
 8. **Publish.**
    - Push a **SAVING** heartbeat, so the other side shows "saving", not "stale".
    - `git add -A`, then **refuse any file over 95 MB** with a message naming it and saying how to exclude it.
-   - Commit F, push, verify with `ls-remote`, then clear the journal → **"✅ Saved to GitHub: safe to leave."**
+   - Commit F, push, verify with `ls-remote`, then clear the journal → **"✅ Saved to GitHub: safe to leave."** Then sync the Server mods folder; changes still waiting (made during the session, or not applied) are mentioned.
    - **If the upload fails:** *"⚠ Not uploaded yet: don't leave"*, with retries and backoff, plus **[Leave anyway]**, which explains that the session uploads on the next Play.
 9. **Closing the window while hosting** → confirm, then run the stop and publish flow. There's also a best-effort shutdown hook.
 
@@ -263,8 +290,9 @@ sequenceDiagram
     participant G as GitHub (mc-world)
     participant S as Fabric server
     participant M as Minecraft (Prism)
-    U->>P: double-click Play
+    U->>P: double-click Play, then press Play
     P->>G: fetch main → lock FREE (tip T)
+    P->>U: server mod changes? (only if the Server mods folder changed)
     P->>G: push S=HOSTING(me) lease T
     G-->>P: ok (you hold the lock)
     loop every 60 s
@@ -331,13 +359,17 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 | 11 | Tool versions differ between the two machines | `protocol` / `tool_min_version` gate; launcher auto-updates |
 | 12 | A mod writes a huge cache file in the world | Publish refuses files over 95 MB, naming the file |
 | 13 | First run on a machine (downloads) | Heartbeats already running; UI explains the wait |
-| 14 | Joiner's mod list differs | Client mods mirrored from `pack/mods` before launching |
-| 15 | Prism open with the game running while mods are mirrored | Locked jars → "close Minecraft first" |
+| 14 | A player's game lacks a mod the server needs | Minecraft refuses the join and names the mods. Players install client mods themselves (D-023); the confirm dialog reminds them |
+| 15 | A new server mod breaks the server | The server doesn't start; the world is released unchanged, the message names the session's mod changes, and they stay pending in the Server mods folder |
 | 16 | Data folder inside OneDrive/iCloud | Refused at preflight |
 | 17 | The server's `list` reply has an unexpected format (e.g. changed in a new version) | Auto-stop is switched off for that session (never stop on a guess while people may be playing); a banner asks the host to press Stop & save |
 | 18 | Key card pulled while the **laptop** hosts | The laptop runs on battery, but the router is dead: it behaves like #4. Upload or heartbeats wait for the network. If nobody takes over, the session uploads when power returns; if the friend takes over after 15 min, it becomes `backup/<session>` (#6). The laptop must not sleep (lid open, or lid action "do nothing") |
 | 19 | The world on GitHub is damaged (e.g. a bad hand-made commit removed `lock.properties`) | Play, recovery and `add-player` refuse it: "looks damaged", nothing local changed, nothing pushed; `status` prints DAMAGED. Repair by hand from history (D-021) |
 | 20 | `world_repo_url` changed (test world → real world) but the old clone is still there | Play, `add-player` and `status` refuse or warn ("a copy of a different world"); nothing is touched. Fix: rename `world` (D-022) |
+| 21 | A file in the Server mods folder can't run on the server (Forge, client-only, half-downloaded, two versions) | Listed with what to do; nothing applied. **Play without them** or **Cancel** (§3.1) |
+| 22 | The Server mods folder is deleted, or its snapshot is lost | Refilled from the shared list; never read as "remove every mod" |
+| 23 | Both players change the mod list between sessions | Untouched files follow the shared list; each player's own changes stay pending until they host. Two versions of one mod are refused as duplicates |
+| 24 | The folder changes while the confirm dialog is open | Only the checked content is applied; otherwise the world is released unchanged and Play says "press Play again" |
 
 ## 8. Cross-platform notes
 - **Launchers**
@@ -355,12 +387,14 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
   - an elevated Windows firewall rule (`profile=any`, remote 100.64.0.0/10, and removing `java.exe` block rules);
   - Tailscale grants;
   - Prism detection.
-- **Maintenance mode** (mod and version upgrades under the lock), **offline play** (optimistic), and **"save & shut down PC"**.
+- **Maintenance mode** (Minecraft / Fabric Loader version upgrades under the lock; mods are covered by §3.1), **offline play** (optimistic), and **"save & shut down PC"**.
+- **Server settings** without hand-editing (`server.base.properties`): planned next, along the lines of §3.1.
 
 ## 10. Testing
-Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 48 tests, about 5½ minutes on the dev laptop (mostly git process start-up on Windows).
+Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 57 tests, about 6 minutes on the dev laptop (mostly git process start-up on Windows).
 
 - **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing.
+- **ModsTests** (§3.1, pure files): Fabric version predicates (ranges, `~`, `^`, wildcards, lists, pre-releases, "can't tell"); jar recognition (Fabric with `provides` and bundled jar-in-jar ids, client-only, Forge, NeoForge, Quilt, plain jar, not a zip, broken `fabric.mod.json`); the three-way folder sync (the player's additions, removals and replacements survive a sync while untouched files follow the friend's changes; a deleted folder or lost snapshot never reads as removals); apply copies exactly the checked content and refuses a file changed since; import takes only jars and leaves the original; the plan (update by mod id removes the old file, a lost dependency names the removed provider, wrong Minecraft version, client-only and Forge refused, duplicates and oversized files refused, bundled modules satisfy dependencies).
 - **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check; `resetHardClean` refuses a commit without `lock.properties` and leaves the working tree alone; repo URL matching (`.git`, case, slashes; test ≠ real).
 - **LockProtocolTests:** a real concurrent acquire race (exactly one wins); heartbeat and publish after a takeover are both rejected and leave GitHub untouched; no commit is ever reused and every session commit's parent is the base; pending pushes resolve as landed / not landed / unknown; an offline publish followed by a "restart" re-pushes the **identical** final sha; discard releases the base world with a fresh commit.
 - **ServerTests** (FakeServer as a separate JVM): readiness via RCON, players via `list`, clean stop; kill after the saved line when the server hangs; crash on start detected with its crash report; readiness can be cancelled.
@@ -372,7 +406,8 @@ Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional fi
   - invalid names and a missing clone are refused;
   - `withPlayers` keeps every other line byte for byte.
 - **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess; a damaged world on GitHub is refused by Play (an existing copy and a first-time clone), by recovery mid-session (journal kept, no backup or reset) and by `add-player`, and nothing is pushed; a clone of a different world is refused by Play and `add-player` until the folder is renamed, and then Play clones and hosts the new world while the old one is never written.
-- **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. It binds to loopback only.
+  - **Server mods:** Alice drops three mods → confirm → they're in `pack/mods` on GitHub and the server ran with them; Bob's first Play fills his folder without asking; Bob drops a new version and deletes a mod → the dialog lists the update, the removal and its warning → GitHub has the new list and Bob's folder dropped the old version by itself; Alice's next Play follows without asking and her server runs exactly that list. A mod that stops the server is never saved: world released unchanged, the message names it, and it stays pending. Forge and client-only files are explained; Cancel pushes nothing (not even a lock), "Play without them" hosts and keeps all changes pending. A joiner with a waiting mod is told it waits for their next hosted session, and it never reaches the world.
+- **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. A mod named `*crashes-server*` in `mods/` crashes it at start, and on stop it records its mods in `world/data/mods.txt`. It binds to loopback only.
 - **Real checks (M5):**
   - the Fabric 26.3 server's log lines and RCON behaviour;
   - GitHub's lease behaviour;

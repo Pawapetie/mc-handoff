@@ -64,7 +64,7 @@ This lets in only devices on your Tailscale network, and only to Minecraft. (If 
 You need a **26.3** profile in the Modrinth App. Plain vanilla is fine until the world has mods.
 
 **A. Desktop hosts**
-1. Double-click **Play**. The first time, accept the **Minecraft EULA**. The first start downloads server files, so it takes about a minute.
+1. Double-click **Play**, then press the **Play** button in its window. The first time, accept the **Minecraft EULA**. The first start downloads server files, so it takes about a minute.
 2. If a **Windows Firewall** window about *OpenJDK Platform binary* appears anyway, leave *Private networks* ticked and click **Allow**. Then tell Claude, so it can tidy the rules up later.
 3. When Play says **Hosting**, open Modrinth → Multiplayer → join **`localhost`**.
 4. Place something you'll recognise (e.g. a dirt tower at spawn), then quit the game.

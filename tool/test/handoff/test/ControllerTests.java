@@ -8,12 +8,17 @@ import handoff.git.WorldRepo;
 import handoff.lock.LockInfo;
 import handoff.lock.LockProtocol;
 import handoff.lock.PushOutcome;
+import handoff.mods.ServerMods;
 import handoff.util.Clock;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.function.BooleanSupplier;
 
 import static handoff.test.Assert.check;
@@ -95,16 +100,119 @@ public final class ControllerTests {
         PlayController ca = start(alice, ua);
         waitFor(() -> ca.stage() == PlayController.Stage.HOSTING, Duration.ofSeconds(60), "Alice hosting");
 
+        TestJars.fabric(bob.cfg.serverModsDir(), "bobs-mod.jar", "bobsmod", "1.0", "");   // waits for Bob's own session
         ScriptedUi ub = play(bob, new ScriptedUi());
         eq(Ui.Tone.NEUTRAL, ub.tone, "Bob is sent to Alice's server; events:\n" + ub.dump());
         contains(ub.headline, "Alice is hosting", "headline");
         contains(ub.detail, alice.cfg.joinAddressOverride, "join address shown");
+        contains(ub.detail, "1 change in your Server mods folder will be added the next time you host", "Bob's mod waits");
+        check(!ub.asked.contains("Server mod changes"), "a joiner is never asked about mods");
         eq(LockInfo.State.HOSTING, fx.remoteLock().state, "Bob did not touch the lock");
 
         ca.requestStop();   // "Stop & save now"
         ua.await(FINISH);
         good(ua);
         eq(LockInfo.State.FREE, fx.remoteLock().state, "released");
+        check(!fx.remoteHas("pack/mods/bobs-mod.jar"), "Bob's waiting mod never reached the world");
+    }
+
+    // ------------------------------------------------------------------ the Server mods folder (DESIGN.md §3.1)
+
+    private static Set<String> jarsIn(Path dir) throws Exception {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.map(p -> p.getFileName().toString()).filter(ServerMods::isJar).collect(Collectors.toSet());
+        }
+    }
+
+    private static ServerMods mods(Fixture.Machine m) {
+        return new ServerMods(m.cfg.serverModsDir(), m.cfg.serverModsSnapshot());
+    }
+
+    @Test public void serverModsFolderChangesReachTheWorldAndEveryHost() throws Exception {
+        Fixture fx = new Fixture("e2e-mods");
+        Fixture.Machine alice = fx.machine("Alice"), bob = fx.machine("Bob");
+        fx.initWorld(alice);
+        String needsLib = "\"depends\":{\"lib\":\"*\",\"minecraft\":\"26.3\"}";
+        Path af = alice.cfg.serverModsDir(), bf = bob.cfg.serverModsDir();
+        TestJars.fabric(af, "lib-1.0.jar", "lib", "1.0", "");
+        TestJars.fabric(af, "gadgets-1.0.jar", "gadgets", "1.0", needsLib);
+        TestJars.fabric(af, "oldstuff-1.0.jar", "oldstuff", "1.0", "");
+
+        ScriptedUi u1 = play(alice, new ScriptedUi());   // the dialog's default is "Apply and play"
+        good(u1);
+        String m1 = u1.message("Server mod changes");
+        contains(m1, "Add: Gadgets 1.0", "additions listed");
+        contains(m1, "Add: Lib 1.0", "additions listed");
+        for (String j : Set.of("lib-1.0.jar", "gadgets-1.0.jar", "oldstuff-1.0.jar"))
+            check(fx.remoteHas("pack/mods/" + j), j + " is in the shared world");
+        contains(fx.remoteFile("server/world/data/mods.txt"), "gadgets-1.0.jar", "the server ran with the new mods");
+        eq(0, mods(alice).pending().size(), "nothing left waiting on Alice's computer");
+
+        ScriptedUi u2 = play(bob, new ScriptedUi());   // Bob's first Play: his folder is filled, nothing to ask
+        good(u2);
+        check(!u2.asked.contains("Server mod changes"), "Bob wasn't asked: " + u2.asked);
+        eq(Set.of("lib-1.0.jar", "gadgets-1.0.jar", "oldstuff-1.0.jar"), jarsIn(bf), "Bob's folder shows the server's mods");
+        contains(fx.remoteFile("server/world/data/mods.txt"), "oldstuff-1.0.jar", "Bob's server ran them too");
+
+        TestJars.fabric(bf, "gadgets-2.0.jar", "gadgets", "2.0", needsLib);   // update by dropping the new file
+        Files.delete(bf.resolve("oldstuff-1.0.jar"));                         // remove by deleting
+        ScriptedUi u3 = play(bob, new ScriptedUi());
+        good(u3);
+        String m3 = u3.message("Server mod changes");
+        contains(m3, "Update: Gadgets 1.0 → 2.0", "update listed");
+        contains(m3, "Remove: Oldstuff 1.0", "removal listed");
+        contains(m3, "deletes its blocks", "removal warning");
+        check(fx.remoteHas("pack/mods/gadgets-2.0.jar"), "new version shared");
+        check(!fx.remoteHas("pack/mods/gadgets-1.0.jar"), "old version gone");
+        check(!fx.remoteHas("pack/mods/oldstuff-1.0.jar"), "removed mod gone");
+        eq(Set.of("lib-1.0.jar", "gadgets-2.0.jar"), jarsIn(bf), "Bob's folder lost the old version by itself");
+
+        ScriptedUi u4 = play(alice, new ScriptedUi());   // Alice catches up without being asked
+        good(u4);
+        check(!u4.asked.contains("Server mod changes"), "Alice wasn't asked: " + u4.asked);
+        eq(Set.of("lib-1.0.jar", "gadgets-2.0.jar"), jarsIn(af), "Alice's folder follows");
+        eq("gadgets-2.0.jar\nlib-1.0.jar\n", fx.remoteFile("server/world/data/mods.txt"), "her server ran exactly those");
+        check(u4.serverModsChanged > 0, "the window was told to refresh its counter");
+    }
+
+    @Test public void aNewModThatStopsTheServerIsNeverSaved() throws Exception {
+        Fixture fx = new Fixture("e2e-mods-crash");
+        Fixture.Machine alice = fx.machine("Alice");
+        fx.initWorld(alice);
+        TestJars.fabric(alice.cfg.serverModsDir(), "crashes-server.jar", "boom", "1.0", "");
+
+        ScriptedUi ui = play(alice, new ScriptedUi());
+        eq(Ui.Tone.BAD, ui.tone, "error shown; events:\n" + ui.dump());
+        contains(ui.headline, "didn't start", "headline");
+        contains(ui.detail, "Add: Boom 1.0", "names the new mod as the likely cause");
+        eq(LockInfo.State.FREE, fx.remoteLock().state, "released");
+        check(!fx.remoteHas("pack/mods/crashes-server.jar"), "the mod never reached the world");
+        check(!fx.remoteHas("server/world/level.dat"), "world unchanged");
+        check(Files.exists(alice.cfg.serverModsDir().resolve("crashes-server.jar")), "still in Alice's folder");
+        eq(1, mods(alice).pending().size(), "still waiting, to be fixed or removed");
+    }
+
+    @Test public void filesThatCantRunOnTheServerAreNeverApplied() throws Exception {
+        Fixture fx = new Fixture("e2e-mods-refused");
+        Fixture.Machine alice = fx.machine("Alice");
+        fx.initWorld(alice);
+        Path af = alice.cfg.serverModsDir();
+        TestJars.withEntry(af, "forgemod.jar", "META-INF/mods.toml", "modLoader=\"javafml\"");
+        TestJars.fabric(af, "minimap.jar", "minimap", "3.0", "\"environment\":\"client\"");
+        TestJars.fabric(af, "fine.jar", "fine", "1.0", "");
+        String before = fx.remoteMain();
+
+        ScriptedUi cancel = play(alice, new ScriptedUi().answer("can't be added", "Cancel"));
+        eq(Ui.Tone.NEUTRAL, cancel.tone, "cancelled; events:\n" + cancel.dump());
+        contains(cancel.message("can't be added"), "Forge", "Forge jar explained");
+        contains(cancel.message("can't be added"), "client-only", "client mod explained");
+        eq(before, fx.remoteMain(), "nothing pushed: not even a lock");
+
+        ScriptedUi ui = play(alice, new ScriptedUi().answer("can't be added", "Play without them"));
+        good(ui);
+        for (String j : Set.of("forgemod.jar", "minimap.jar", "fine.jar"))
+            check(!fx.remoteHas("pack/mods/" + j), j + " not applied: the changes go together");
+        eq(3, mods(alice).pending().size(), "all three still waiting in the folder");
     }
 
     @Test public void powerCutThenContinuePublishesTheLostSession() throws Exception {

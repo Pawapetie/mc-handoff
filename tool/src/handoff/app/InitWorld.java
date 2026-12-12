@@ -61,7 +61,8 @@ public final class InitWorld {
         copy(tpl.resolve("server").resolve("server.base.properties"), w.resolve("server").resolve("server.base.properties"));
         Files.createDirectories(w.resolve("pack").resolve("mods"));
         Files.writeString(w.resolve("pack").resolve("README.txt"),
-                "Put the shared Fabric mod jars in pack/mods (they go to both the server and each player's game).\n",
+                "pack/mods holds the server's Fabric mods. Change them with the Server mods folder in the Play window,\n"
+                        + "never by editing this repo.\n",
                 StandardCharsets.UTF_8);
 
         Props pack = Props.parse(Files.readString(tpl.resolve("pack.properties"), StandardCharsets.UTF_8));

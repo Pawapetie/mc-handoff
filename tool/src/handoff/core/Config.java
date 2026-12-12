@@ -121,6 +121,15 @@ public final class Config {
 
     public Path serverDir() { return worldDir.resolve("server"); }
 
+    /** The shared server mod list in the world copy. */
+    public Path packModsDir() { return worldDir.resolve("pack").resolve("mods"); }
+
+    /** The player's "Server mods" folder (DESIGN.md §3.1), next to the world copy. */
+    public Path serverModsDir() { return dataDir.resolve("server-mods"); }
+
+    /** What the Server mods folder held after its last sync with the shared list. */
+    public Path serverModsSnapshot() { return stateDir.resolve("server-mods.synced"); }
+
     public String authorEmail() { return machineId + "@mc-handoff.local"; }
 
     /** Problems with where the data directory lives (OneDrive / iCloud would fight git over the files). */
