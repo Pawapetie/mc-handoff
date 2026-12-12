@@ -1,9 +1,32 @@
 # Status
 
-_Last updated: 2026-12-12 (session 2)._
+_Last updated: 2026-12-12, end of session 2. Next session (3): make mods and server settings easy to manage._
 
 ## ▶ Start here next session
-**Steps 1–4 are done, and step 5 is nearly done (2026-12-12):** the real world `mc-world` exists. It's fresh, with a random seed, **hard** difficulty and survival, and `players=payTVgamer`. Config points at it, and the laptop is switched. **Next:** the user switches the desktop (the one-time block at the end of `docs/SETUP-desktop.md`), then plays the **first real session**, which generates the terrain. Then step 6 (the friend's Mac).
+**Steps 1–5 are done (2026-12-12).** The real world `mc-world` is live and has had its first real session (desktop, `2c42fe0`).
+
+**Session 3 focus (the user's words): "improving the system, make it more easily manageable, mostly in terms of installing mods and editing the server settings".**
+1. **First, ask about step 6.** The user and the friend planned to set up the friend's Mac together on the evening of 2026-12-12, possibly without Claude. Record what was done, finish what's missing (see step 6), and fix anything `Play.app` needed on the real Mac.
+2. **How things work today:**
+   - **Mods:** `pack/mods/*.jar` in the world repo is the one list. The host mirrors it into `server/mods`, and a Prism client gets it mirrored before launch. The user's **Modrinth App** profile isn't mirrored.
+   - **Server settings:** `server/server.base.properties` in the world repo. Play pins `online-mode`, the whitelist and RCON in the generated `server.properties` (D-018). They can only be changed **while hosting**; edits outside a session become a `backup/…` branch.
+   - **There's no supported way to add a mod or change a setting.** Hand-editing the world repo is forbidden (CLAUDE.md, D-020, D-021).
+3. **Starting ideas (not decided, discuss with the user first):**
+   - **One shared "admin edit" path:** generalise `add-player`'s mechanism (D-020) to several files. It would build one fresh commit (the tip's tree plus added, replaced or removed paths), lease-push it and decide from `ls-remote`, retrying if the world moved. It would refuse unless the world is FREE, intact (D-021) and the right world (D-022).
+   - **Settings:** `settings show` and `settings set key=value`.
+     - Refuse pinned keys: `online-mode`, `white-list`, `enforce-whitelist`, `enable-rcon`, `rcon.*`, `server-port`.
+     - Validate the common keys (difficulty, gamemode, view distance, pvp, max players, motd and so on).
+     - Changes take effect at the next host start.
+   - **Mods:** `mods list`, `mods add`, `mods remove`.
+     - `add` would take a Modrinth slug or URL (via `api.modrinth.com`: a version for 26.3 + Fabric, sha512 checked, required dependencies offered) or a local `.jar`.
+     - Warn that world-generation mods only affect chunks not yet generated; the world already has terrain.
+     - Keep jars under the 95 MB limit and watch the repo size.
+   - **Clients:** a `client_mods_dir` setting so Play mirrors `pack/mods` into the user's **Modrinth** profile `mods` folder (check Modrinth's real folder layout first). Prism already works.
+   - **Maybe a "Manage" window** in the Swing tool over the same commands, so the friend can use it without a terminal.
+4. **Still open from session 2:**
+   - step 7, laptop hosting chores: firewall tightening, lid setting, `tag:mc-host`;
+   - the desktop's RAM, and whether a Windows Firewall prompt appeared there;
+   - whether to add `pawapetie` to the real world.
 
 **Launchers (user decision, 2026-12-12):**
 - **The user** launches with the **Modrinth App**, not TLauncher or Prism. Play can't start Modrinth, so it hosts and shows the address, and the user opens Modrinth and joins `localhost`. Once mods exist, a `client_mods_dir` setting should copy `pack/mods` into the Modrinth profile's `mods` folder. Check Modrinth's real folder layout before building that.
@@ -36,10 +59,8 @@ _Last updated: 2026-12-12 (session 2)._
   - It was fixed with fresh commit `881d515`: the `c82d765` tree plus the one-line change, sent as a lease push expecting `99c7f27`, and checked against `c82d765`.
   - The laptop's clone never fetched the broken tip.
   - **Lesson:** don't hand-edit the world repo; build `add-player` (step 3).
-- **Uncommitted local change made by the user** (2026-12-12 01:31): `world-template/server/server.base.properties` sets `online-mode=false` and `enforce-whitelist=false`.
-  - **It has no effect.** The template is only read by `init-world` for new worlds, and Play pins `online-mode=true` / `enforce-whitelist=true` in the generated `server.properties` (D-018).
-  - Claude did not commit it. Suggest reverting it before `init-world` of the real world.
-- **The STATUS.md updates are not committed yet.** Ask the user before committing and pushing them.
+- The user's earlier template edit (`online-mode=false`) was reverted at their request on 2026-12-12; the template now defaults to `difficulty=hard`.
+- **This end-of-session STATUS.md update may not be committed yet:** check `git status` and ask the user before committing.
 
 ## Environment (as of 2026-12-12)
 - **Laptop** (dev machine and current test host, and a **real host** from now on, D-019; 13.7 GB RAM, Ryzen 5 6600HS, battery):
@@ -81,14 +102,19 @@ This is the order agreed with the user on 2026-12-12.
    - Add the Tailscale-only firewall rule.
    - Then hand the world **desktop → laptop → desktop**.
    - Ask before every install or key creation.
-5. **The real world**: nearly done (2026-12-12):
+5. ~~**The real world**~~ ✅ done (2026-12-12):
    - ✅ Same-world check (D-022): Play, `add-player` and `status` refuse or warn when a clone's `origin` ≠ `world_repo_url`.
    - ✅ The user created `mc-world`. `init-world --players payTVgamer` ran, with `difficulty=hard` now the template default, as the user chose (random seed, survival).
    - ✅ `config/shared.properties` `world_repo_url=git@github.com:Pawapetie/mc-world.git`. The laptop's data was moved to `MinecraftHandoff-test` and its new real folder cloned `mc-world`.
-   - ⏳ **Desktop:** the user runs the one-time block at the end of `docs/SETUP-desktop.md`.
-   - ⏳ **First real session** (it generates the terrain): check the publish and size afterwards.
+   - ✅ **Desktop switched**, and the **first real session** was played (13:06–13:16 local, `2c42fe0` "Session by Desktop").
+     - Checked from a scratch clone: the lock is FREE seq 12; `payTVgamer` is whitelisted (UUID `a7a288c1-…`); player data, stats and advancements are present; there are 4 overworld regions.
+     - No logs, `server.properties` or `session.lock` were published.
+     - Size: world tree 11.7 MB; upload 5.25 MiB; whole repo 5.4 MiB.
+     - `level.dat`: difficulty **hard**, hardcore off, survival, version 26.3. **Seed `7643460115318225051`** (from `world_gen_settings.dat`).
    - `pawapetie` is not in the real world's list (no answer yet). Add it with `add-player` if wanted.
-6. **The friend's Mac (Prism + PC Game Pass account):**
+6. **The friend's Mac (Prism + PC Game Pass account).** The user and the friend planned to set this up together on the evening of 2026-12-12; ask what was done. Needed:
+   - the friend's Java username, then `add-player <name>`;
+   - a Mac setup guide like `SETUP-desktop.md`, if still useful;
    - Install Xcode CLT (git), Temurin 25 (aarch64), Tailscale and Prism.
    - Invite them to the tailnet with grants (`tag:mc-host`, `tcp:25565`).
    - Give them an SSH key on their GitHub account and collaborator access to both repos, then clone `mc-handoff`.
@@ -102,10 +128,7 @@ This is the order agreed with the user on 2026-12-12.
    - Once the real world exists: remove the test overrides, and run manual tests against `mc-world-test` in a separate data folder (`-Dhandoff.dataDir=…`).
    - **Proposed, not decided:** the joiner's Play window keeps watching the lock after launching and shows "Laptop is still saving, don't pull the key card" until it says "Saved: safe to leave". Without it, the user at the desktop has to look at the laptop's window.
    - Also: dev work happens on this machine, so build and test before hosting the real world with new code.
-8. **Mods:**
-   - the mod list goes into `pack/mods`;
-   - a `client_mods_dir` setting copies `pack/mods` into the user's **Modrinth** profile `mods` folder.
-9. **Optional:** a way to change shared server settings outside a session.
+8. **Session 3: managing mods and server settings** (see "Start here"). This covers the old step 8, Mods + `client_mods_dir`, and step 9, changing settings outside a session.
 
 ## Milestones
 - [x] **M0–M4:** scaffolding, design, core library, server control, Play window, launchers, build (see DESIGN.md).
