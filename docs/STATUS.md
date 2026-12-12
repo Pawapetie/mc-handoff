@@ -1,11 +1,15 @@
 # Status
 
-_Last updated: 2026-12-12, session 3. Next: try the Server mods folder with real mods, then server settings._
+_Last updated: 2026-12-12, end of session 3. Next session (4): try the Server mods folder with real mods, then server settings._
+
+**Session 3 in short:** the user asked for drag-and-drop mod management in the Play window (no commands, no client sync) and approved each piece: the full-list Server mods folder, the start screen, stopping the Prism copy, and dropping jars onto the window. All of it was built, tested (57 passed) and pushed as `db7ff0a`. The user ended the session there; this end-of-session update was committed and pushed with their OK.
 
 ## ▶ Start here next session
 **Session 3 (2026-12-12) built the Server mods folder (D-023) and the start screen (D-024).** The user's session-3 goal was "improving the system, make it more easily manageable, mostly in terms of installing mods and editing the server settings". Mods are done in code; settings are next.
 
-1. **Ask first about step 6** (the friend's Mac): it was asked in session 3 but not answered.
+1. **Ask first:**
+   - about **step 6** (the friend's Mac): asked twice in session 3, not answered yet;
+   - **which server mods** the user wants, for the real check below (Fabric API is the usual first one).
 2. **What was built in session 3** (all tested with fakes, **not yet with a real Fabric server or real mods**):
    - The Play window opens on a **start screen** with **Play** and **Server mods**, plus a line saying how many mod changes are waiting. After a run it offers **Play again** and **Close**. Unfinished sessions now resume when Play is pressed, not when the window opens.
    - **Server mods folder** `~/MinecraftHandoff/server-mods/`: the full server mod list. Drag in to add, drop a new version to update (same mod id replaces the old file), delete to remove. Jars dropped onto the window are copied there.
