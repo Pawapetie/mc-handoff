@@ -208,7 +208,7 @@ stateDiagram-v2
    - **Prism configured** (a warning only).
    - **Git maintenance** (`reflog expire` + `gc --prune=now`) runs **here** when loose objects pile up, never after "Safe to leave".
 2. **Recovery** (§6) runs if the journal exists, can't be read, or the remote lock says *HOSTING by me*.
-3. **Read:** `git fetch origin +main:refs/remotes/origin/main`, then parse `lock.properties` and check `protocol` and `tool_min_version`. This is cheap during someone else's session, because only the lock blob changes.
+3. **Read:** `git fetch origin +main:refs/remotes/origin/main`, then **check the tip is intact** (it has `lock.properties` and `pack.properties`; otherwise stop with "The shared world on GitHub looks damaged", D-021), then parse `lock.properties` and check `protocol` and `tool_min_version`. This is cheap during someone else's session, because only the lock blob changes.
 4. **Decide** (pure function, fully tested):
 
    | Remote lock | Action |
@@ -283,6 +283,8 @@ sequenceDiagram
 
 ## 6. Recovery
 
+**Damaged tip first (D-021):** right after fetching, before any recovery case is chosen, a remote tip missing `lock.properties` or `pack.properties` stops Play. Nothing local is touched: no backup, no reset, and the journal is kept. Independently, `resetHardClean` refuses such a commit on every path (lock lost mid-session, join), as the last line of defence.
+
 The **journal** (`state/session.journal`) is written at every phase change by **FileChannel.force → ATOMIC_MOVE → best-effort directory fsync**.
 
 ```
@@ -333,6 +335,7 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 | 16 | Data folder inside OneDrive/iCloud | Refused at preflight |
 | 17 | The server's `list` reply has an unexpected format (e.g. changed in a new version) | Auto-stop is switched off for that session (never stop on a guess while people may be playing); a banner asks the host to press Stop & save |
 | 18 | Key card pulled while the **laptop** hosts | The laptop runs on battery, but the router is dead: it behaves like #4. Upload or heartbeats wait for the network. If nobody takes over, the session uploads when power returns; if the friend takes over after 15 min, it becomes `backup/<session>` (#6). The laptop must not sleep (lid open, or lid action "do nothing") |
+| 19 | The world on GitHub is damaged (e.g. a bad hand-made commit removed `lock.properties`) | Play, recovery and `add-player` refuse it: "looks damaged", nothing local changed, nothing pushed; `status` prints DAMAGED. Repair by hand from history (D-021) |
 
 ## 8. Cross-platform notes
 - **Launchers**
@@ -353,10 +356,10 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 - **Maintenance mode** (mod and version upgrades under the lock), **offline play** (optimistic), and **"save & shut down PC"**.
 
 ## 10. Testing
-Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 43 tests, about 5 minutes on the dev laptop (mostly git process start-up on Windows).
+Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 46 tests, about 5 minutes on the dev laptop (mostly git process start-up on Windows).
 
 - **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing.
-- **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check.
+- **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check; `resetHardClean` refuses a commit without `lock.properties` and leaves the working tree alone.
 - **LockProtocolTests:** a real concurrent acquire race (exactly one wins); heartbeat and publish after a takeover are both rejected and leave GitHub untouched; no commit is ever reused and every session commit's parent is the base; pending pushes resolve as landed / not landed / unknown; an offline publish followed by a "restart" re-pushes the **identical** final sha; discard releases the base world with a fresh commit.
 - **ServerTests** (FakeServer as a separate JVM): readiness via RCON, players via `list`, clean stop; kill after the saved line when the server hangs; crash on start detected with its crash report; readiness can be cancelled.
 - **AdminTests** (`add-player`):
@@ -366,7 +369,7 @@ Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional fi
   - it loses a race to someone pressing Play between its read and its push, then re-reads and refuses, so the host's lock stands;
   - invalid names and a missing clone are refused;
   - `withPlayers` keeps every other line byte for byte.
-- **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess.
+- **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess; a damaged world on GitHub is refused by Play (an existing copy and a first-time clone), by recovery mid-session (journal kept, no backup or reset) and by `add-player`, and nothing is pushed.
 - **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. It binds to loopback only.
 - **Real checks (M5):**
   - the Fabric 26.3 server's log lines and RCON behaviour;

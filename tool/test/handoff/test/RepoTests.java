@@ -1,5 +1,6 @@
 package handoff.test;
 
+import handoff.git.DamagedWorldException;
 import handoff.git.WorldRepo;
 import handoff.lock.LockInfo;
 import handoff.lock.LockProtocol;
@@ -103,5 +104,27 @@ public final class RepoTests {
         Files.createDirectories(a.world("server/logs"));
         Files.write(a.world("server/logs/huge.log"), new byte[4096]);   // ignored: not reported
         eq(List.of("server/world/huge.dat"), ra.filesLargerThan(2048), "only publishable big files");
+    }
+
+    @Test public void resetRefusesACommitThatIsNotAWorld() throws Exception {
+        Fixture fx = new Fixture("damaged-reset");
+        Fixture.Machine a = fx.machine("Alice");
+        fx.initWorld(a);
+        WorldRepo ra = a.cloned();
+        String tip = ra.originMain();
+        eq(List.of(), ra.missingEssentials(tip), "a real world has everything");
+        // What a bad hand-made commit looks like: only pack.properties left (2026-12-12 incident).
+        String bad = ra.commitWithFile(null, WorldRepo.PACK_FILE, ra.readFile(tip, WorldRepo.PACK_FILE), tip, "broken",
+                java.time.Instant.now());
+        eq(List.of(WorldRepo.LOCK_FILE), ra.missingEssentials(bad), "lock.properties reported missing");
+        try {
+            ra.resetHardClean(bad);
+            throw new AssertionError("reset to a damaged commit was allowed");
+        } catch (DamagedWorldException expected) {
+            eq(bad, expected.commit(), "names the commit");
+        }
+        eq(tip, ra.head(), "HEAD unchanged");
+        check(Files.exists(a.world(WorldRepo.LOCK_FILE)), "working tree untouched");
+        check(Files.exists(a.world("server/server.base.properties")), "world files untouched");
     }
 }

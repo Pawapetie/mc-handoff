@@ -1,7 +1,9 @@
 package handoff.test;
 
+import handoff.app.AddPlayer;
 import handoff.app.PlayController;
 import handoff.app.Ui;
+import handoff.git.DamagedWorldException;
 import handoff.git.WorldRepo;
 import handoff.lock.LockInfo;
 import handoff.lock.LockProtocol;
@@ -11,6 +13,7 @@ import handoff.util.Clock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.function.BooleanSupplier;
 
 import static handoff.test.Assert.check;
@@ -239,5 +242,64 @@ public final class ControllerTests {
         ne(before, fx.remoteMain(), "released with a fresh commit");
         check(!fx.remoteHas("server/world/level.dat"), "world unchanged");
         check(!Files.exists(alice.cfg.journalFile()), "no journal left");
+    }
+
+    /** Push a commit on top of {@code parent} that keeps only pack.properties, like the 2026-12-12 incident. */
+    private static String breakRemote(WorldRepo r, String parent) throws Exception {
+        String bad = r.commitWithFile(null, WorldRepo.PACK_FILE, r.readFile(parent, WorldRepo.PACK_FILE), parent,
+                "broken by hand", Instant.now());
+        check(r.push(bad, parent, Duration.ofSeconds(60)).ok(), "damaged commit pushed");
+        return bad;
+    }
+
+    private static void damagedShown(ScriptedUi ui) {
+        eq(Ui.Tone.BAD, ui.tone, "refused; events:\n" + ui.dump());
+        contains(ui.headline, "damaged", "headline");
+        contains(ui.detail, "lock.properties", "names what's missing");
+    }
+
+    @Test public void damagedWorldOnGitHubIsNeverUsed() throws Exception {
+        Fixture fx = new Fixture("e2e-damaged");
+        Fixture.Machine alice = fx.machine("Alice"), bob = fx.machine("Bob");
+        fx.initWorld(alice);
+        WorldRepo ra = alice.cloned();
+        String bad = breakRemote(ra, ra.originMain());
+
+        damagedShown(play(alice, new ScriptedUi()));
+        eq(bad, fx.remoteMain(), "no lock taken on top of the damaged world");
+        check(Files.exists(alice.world(WorldRepo.LOCK_FILE)), "Alice's copy kept its lock file");
+        check(Files.exists(alice.world("server/server.base.properties")), "Alice's copy kept the world files");
+        check(!Files.exists(alice.cfg.journalFile()), "no session started");
+
+        damagedShown(play(bob, new ScriptedUi()));   // a computer whose first Play clones the damaged world
+        eq(bad, fx.remoteMain(), "Bob changed nothing either");
+
+        try {
+            AddPlayer.run(alice.cfg, "Carol", alice.log);
+            throw new AssertionError("add-player used a damaged world");
+        } catch (DamagedWorldException expected) {
+            eq(bad, expected.commit(), "add-player names the commit");
+        }
+        eq(bad, fx.remoteMain(), "add-player pushed nothing");
+    }
+
+    @Test public void damagedWorldStopsRecoveryBeforeItTouchesAnything() throws Exception {
+        Fixture fx = new Fixture("e2e-damaged-recovery");
+        Fixture.Machine alice = fx.machine("Alice");
+        fx.initWorld(alice);
+        WorldRepo ra = alice.cloned();
+        LockProtocol la = alice.lock(ra);
+        String tip = ra.originMain();
+        eq(PushOutcome.Kind.APPLIED, la.acquire(tip, LockInfo.parse(ra.readFile(tip, WorldRepo.LOCK_FILE)), false, "").kind(),
+                "Alice's session starts");
+        // Alice's computer loses power mid-session; meanwhile the world on GitHub gets broken on top of her lock.
+        String bad = breakRemote(ra, fx.remoteMain());
+
+        damagedShown(play(alice, new ScriptedUi()));
+        eq(bad, fx.remoteMain(), "nothing pushed");
+        check(Files.exists(alice.cfg.journalFile()), "Alice's session journal kept for when the world is repaired");
+        check(Files.exists(alice.world("server/server.base.properties")), "Alice's copy untouched");
+        eq(0L, (long) ra.git().ok(Duration.ofSeconds(30), "branch", "--list", "backup/*").lines().count(),
+                "no backup branch made: nothing was reset");
     }
 }

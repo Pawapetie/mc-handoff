@@ -3,7 +3,7 @@ package handoff.git;
 import java.util.Locale;
 
 /** A git command failed. {@link #kind()} classifies the failure for plain-language messages. */
-public final class GitException extends Exception {
+public class GitException extends Exception {
     public enum Kind { NETWORK, AUTH, NOT_FOUND, TIMEOUT, OTHER }
 
     private final transient GitResult result;

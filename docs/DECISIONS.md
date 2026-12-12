@@ -99,3 +99,18 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
   - FREE only: a commit on top of a live session would invalidate the host's lease and stop their server.
   - **No journal:** the journal describes a session, and recovery would mistake an add-player entry for one. Nothing local depends on the outcome (local refs and working tree are untouched), and re-running is idempotent, so an unknown outcome is resolved by running it again. `ls-remote` still decides every failed push.
 - **Not done:** `remove-player`. Removing a name from `players=` wouldn't take it off the server's `whitelist.json` (the host only adds). That would need a whitelist sync; build it when needed.
+
+**D-021 (2026-12-12): A world commit missing `lock.properties` or `pack.properties` is "damaged". The tool never resets to it, builds on it or reads its lock.**
+- **Context:** `LockInfo.parse(null)` yields FREE. During the 2-minute broken window of 2026-12-12, Play would have:
+  - reset the local copy to a near-empty tree;
+  - taken the lock;
+  - failed to start (no server launcher) and released.
+  
+  A damaged tip that still had the launcher could have started and published a fresh empty world.
+- **Choice:**
+  - `WorldRepo.requireIntact` is checked right after fetching, in recovery (before any case is chosen, so no backup or reset and the journal is kept), in Decide, and in `add-player`.
+  - `resetHardClean` checks it too, which covers every other path (lock lost mid-session, join).
+  - The window says "The shared world on GitHub looks damaged" and that nothing was changed or uploaded.
+  - `status` prints DAMAGED.
+- **Why not auto-repair:** guessing which earlier commit is "right" could throw away someone's session. Repair is a deliberate, by-hand job: restore the last good tree as a fresh commit with a lease push, as on 2026-12-12.
+- **Only the two files are checked.** A missing server launcher already fails safely ("server didn't start", world released unchanged), and the world folder is a black box.

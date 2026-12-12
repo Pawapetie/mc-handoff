@@ -92,6 +92,13 @@ public final class Main {
         repo.fetch();
         String tip = repo.originMain();
         System.out.println("main: " + tip);
+        if (tip == null) return;
+        java.util.List<String> missing = repo.missingEssentials(tip);
+        if (!missing.isEmpty()) {
+            System.out.println("DAMAGED: this version of the world is missing " + String.join(", ", missing)
+                    + ". Play and add-player refuse to use it until it is repaired.");
+            return;
+        }
         System.out.println(LockInfo.parse(repo.readFile(tip, WorldRepo.LOCK_FILE)).serialize());
     }
 

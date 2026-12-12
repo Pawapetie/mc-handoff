@@ -13,7 +13,7 @@ public record Pack(String mcVersion, String fabricLoader, String toolMinVersion,
                    Set<String> serverExclude, Set<String> clientExclude, List<String> players) {
 
     public static Pack read(WorldRepo repo, String commit) {
-        return parse(repo.readFile(commit, "pack.properties"));
+        return parse(repo.readFile(commit, WorldRepo.PACK_FILE));
     }
 
     public static Pack parse(String text) {

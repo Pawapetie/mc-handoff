@@ -8,6 +8,7 @@ import handoff.core.Decider;
 import handoff.core.Journal;
 import handoff.core.Recovery;
 import handoff.core.Version;
+import handoff.git.DamagedWorldException;
 import handoff.git.Git;
 import handoff.git.GitException;
 import handoff.git.GitResult;
@@ -137,6 +138,12 @@ public final class PlayController implements Runnable {
             ui.hosting(null);
             ui.uploadPending(false);
             ui.finished(f.tone, f.headline, f.detail);
+        } catch (DamagedWorldException e) {
+            log.error("refusing a damaged world", e);
+            stage = Stage.DONE;
+            ui.hosting(null);
+            ui.uploadPending(false);
+            ui.finished(Ui.Tone.BAD, e.friendly(), e.explanation());
         } catch (GitException e) {
             log.error("git failure", e);
             stage = Stage.DONE;
@@ -261,6 +268,8 @@ public final class PlayController implements Runnable {
         }
         repo.fetch();
         String remoteTip = repo.originMain();
+        // Before anything is decided or changed: a tip without lock.properties would read as FREE (D-021).
+        if (remoteTip != null) repo.requireIntact(remoteTip);
         LockInfo remoteLock = remoteTip == null ? null : readLock(remoteTip);
         Journal j = jl.status() == Journal.Status.VALID ? lock.journal() : null;
         boolean serverAlive = j != null && ServerProcess.isOurServerAlive(j.serverPid, j.rconPort, j.rconPassword);
@@ -351,6 +360,7 @@ public final class PlayController implements Runnable {
             if (tip == null)
                 throw new Finish(Ui.Tone.BAD, "The shared world isn't set up yet",
                         "The GitHub repo is empty. Run the 'init-world' command once to create the world.");
+            repo.requireIntact(tip);
             LockInfo l = readLock(tip);
             pack = Pack.read(repo, tip);
             Decider.Decision d = Decider.decide(l, cfg.machineId, clock.now(), th, Version.PROTOCOL, Version.TOOL,

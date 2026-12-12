@@ -36,7 +36,6 @@ public final class AddPlayer {
 
     /** Java Edition usernames: 3–16 letters, digits or underscores. */
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
-    private static final String PACK_FILE = "pack.properties";
     private static final Duration PUSH_TIMEOUT = Duration.ofMinutes(2);
     private static final int ATTEMPTS = 3;
 
@@ -59,11 +58,9 @@ public final class AddPlayer {
             repo.fetch();
             String tip = repo.originMain();
             if (tip == null) throw new GitException("the world repo on GitHub is empty (run init-world first)", null);
+            repo.requireIntact(tip);   // a tip without lock.properties would read as FREE (D-021)
             String lockText = repo.readFile(tip, WorldRepo.LOCK_FILE);
-            String packText = repo.readFile(tip, PACK_FILE);
-            if (lockText == null || packText == null)
-                throw new GitException("the world on GitHub (" + tip.substring(0, 10) + ") has no "
-                        + (lockText == null ? WorldRepo.LOCK_FILE : PACK_FILE) + "; refusing to change it", null);
+            String packText = repo.readFile(tip, WorldRepo.PACK_FILE);
             LockInfo lock = LockInfo.parse(lockText);
             Pack pack = Pack.parse(packText);
             if (lock.protocol > Version.PROTOCOL || Version.compare(Version.TOOL, pack.toolMinVersion()) < 0)
@@ -84,7 +81,7 @@ public final class AddPlayer {
 
             List<String> players = new ArrayList<>(pack.players());
             players.add(player);
-            String commit = repo.commitWithFile(repo.treeOf(tip), PACK_FILE, withPlayers(packText, players), tip,
+            String commit = repo.commitWithFile(repo.treeOf(tip), WorldRepo.PACK_FILE, withPlayers(packText, players), tip,
                     "Add player " + player + " — " + cfg.machineName, Instant.now());
             log.info("add-player " + player + ": pushing " + commit + " over " + tip + " (attempt " + attempt + ")");
             beforePush.run();

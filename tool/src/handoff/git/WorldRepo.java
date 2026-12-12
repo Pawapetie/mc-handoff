@@ -24,6 +24,9 @@ public final class WorldRepo {
     public static final String MAIN = "refs/heads/main";
     public static final String ORIGIN_MAIN = "refs/remotes/origin/main";
     public static final String LOCK_FILE = "lock.properties";
+    public static final String PACK_FILE = "pack.properties";
+    /** Files every world commit has (init-world creates them; sessions never delete them). */
+    public static final List<String> ESSENTIAL_FILES = List.of(LOCK_FILE, PACK_FILE);
 
     static final Duration LOCAL = Duration.ofMinutes(5);
     static final Duration HEAVY = Duration.ofMinutes(30);
@@ -131,6 +134,20 @@ public final class WorldRepo {
         return r.ok() ? r.out() : null;
     }
 
+    /** Which of {@link #ESSENTIAL_FILES} the commit lacks (empty = looks like a world). */
+    public List<String> missingEssentials(String commit) {
+        List<String> missing = new ArrayList<>();
+        for (String f : ESSENTIAL_FILES)
+            if (!git.run(LOCAL, "cat-file", "-e", commit + ":" + f).ok()) missing.add(f);
+        return missing;
+    }
+
+    /** Throw {@link DamagedWorldException} unless the commit has every essential file (D-021). */
+    public void requireIntact(String commit) throws DamagedWorldException {
+        List<String> missing = missingEssentials(commit);
+        if (!missing.isEmpty()) throw new DamagedWorldException(commit, missing);
+    }
+
     /** True if the working tree or index differs from HEAD (including untracked, non-ignored files). */
     public boolean hasLocalChanges() throws GitException {
         String out = git.ok(HEAVY, "status", "--porcelain=v1", "--untracked-files=all");
@@ -226,9 +243,13 @@ public final class WorldRepo {
         git.ok(HEAVY, "reset", "--quiet");
     }
 
-    /** Make the working tree exactly {@code sha}: reset --hard + remove untracked (non-ignored) files. */
+    /**
+     * Make the working tree exactly {@code sha}: reset --hard + remove untracked (non-ignored) files.
+     * Refuses a commit that doesn't look like a world (last line of defence, D-021).
+     */
     public void resetHardClean(String sha) throws GitException {
         assertIsWorldRoot();
+        requireIntact(sha);
         git.ok(HEAVY, "reset", "--hard", "--quiet", sha);
         git.ok(HEAVY, "clean", "-fdq");
     }
