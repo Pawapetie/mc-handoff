@@ -90,4 +90,12 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
   - The laptop gets `tag:mc-host` (so the friend's grant reaches it) and the Tailscale-only firewall rule.
   - Its `local.properties` is used for real hosting: no test overrides once the real world exists. Manual tests against `mc-world-test` then use a separate data folder (`-Dhandoff.dataDir=…`) so they never share a clone with the real world.
 - **Clients:** the user launches with the **Modrinth App** (Play can't start it: it hosts or joins and shows the address). The friend uses **Prism**, signed in with a PC Game Pass Microsoft account (a real Java licence, so D-018 holds).
-- **Risk noted:** when the laptop hosts and the user plays on the desktop, "Safe to leave" appears on the laptop, not the desktop. Pulling the key card before it does leaves the laptop on battery with no router: the upload waits, and the lock goes stale after 15 min.
+- **Risk noted (the user chose not to add a desktop-side "safe to leave" display, 2026-12-12):** when the laptop hosts and the user plays on the desktop, "Safe to leave" appears on the laptop, not the desktop. Pulling the key card before it does leaves the laptop on battery with no router: the upload waits, and the lock goes stale after 15 min.
+
+**D-020 (2026-12-12): Players are added with an `add-player NAME` command, only while the world is FREE, as one lease-pushed commit that changes only `pack.properties`. No journal.**
+- **Context:** Claude added `payTVgamer` by hand. The first commit, built from a `--no-checkout` clone, deleted the whole world on GitHub for about 2 minutes (see STATUS, 2026-12-12).
+- **Why:**
+  - The tree is built from the remote tip with exactly one file replaced (`commitWithFile`, the same path lock commits use), so nothing else can change.
+  - FREE only: a commit on top of a live session would invalidate the host's lease and stop their server.
+  - **No journal:** the journal describes a session, and recovery would mistake an add-player entry for one. Nothing local depends on the outcome (local refs and working tree are untouched), and re-running is idempotent, so an unknown outcome is resolved by running it again. `ls-remote` still decides every failed push.
+- **Not done:** `remove-player`. Removing a name from `players=` wouldn't take it off the server's `whitelist.json` (the host only adds). That would need a whitelist sync; build it when needed.

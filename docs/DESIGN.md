@@ -69,7 +69,19 @@ server/world/...             whatever Minecraft writes: treated as a black box
 - pinned values: `online-mode=true`, `white-list=true`, `enforce-whitelist=true`, `sync-chunk-writes=true`;
 - `enable-rcon=true`, `rcon.port`, and a **random per-session `rcon.password`**, with `broadcast-rcon-to-ops=false`.
 
-**Whitelist:** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready, the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json` (case-insensitive), so the server resolves the real account UUIDs. To let a new player in, add their name to `players=` in the world repo; the next host adds them.
+**Whitelist:** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready, the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json` (case-insensitive), so the server resolves the real account UUIDs. To let a new player in, run **`add-player NAME`** (below); the next host adds them. Never edit the world repo by hand.
+
+**`add-player NAME`** (D-020) is the only write to the world repo outside a session. It works like this:
+1. Refuse if Play is running on this computer (instance lock), if the name isn't a valid Java username (3–16 `A–Z a–z 0–9 _`), or if this computer has no clone yet.
+2. Fetch, then read `lock.properties` and `pack.properties` at the remote tip. Refuse if either is missing, or if the world needs a newer tool.
+3. If the name is already listed (case-insensitive), do nothing and report success.
+4. If the lock isn't FREE, refuse: a commit on top of a session would make that host's next heartbeat lease fail and stop their server. If the holder is this machine: "Press Play to finish it first".
+5. Build **one fresh commit**: the tip's tree with only `pack.properties` replaced (temporary index; the local index and working tree are untouched). Only the `players=` line changes; every other line stays byte for byte.
+6. Lease-push it, expecting the tip, then decide from `ls-remote` only:
+   - **ours** → done;
+   - **still the tip** → the push itself failed (error shown);
+   - **something else** → someone moved the world: start again from step 2, up to 3 times;
+   - **unreachable** → "couldn't check; run it again" (safe, because of step 3).
 
 **Per-machine overrides:** any key from `config/shared.properties` may also be set in a machine's `state/local.properties`, which wins. This is for testing only (e.g. the dev laptop points `world_repo_url` at `mc-world-test` and shortens `first_join_grace_min`); the lock thresholds must stay the same on all real machines. Once the real world exists, a machine that is also a real host (the laptop) runs such tests in a separate data folder (`-Dhandoff.dataDir=…`), never by pointing its real clone at another repo.
 
@@ -341,12 +353,19 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 - **Maintenance mode** (mod and version upgrades under the lock), **offline play** (optimistic), and **"save & shut down PC"**.
 
 ## 10. Testing
-Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 36 tests, about 4 minutes on the dev laptop (mostly git process start-up on Windows).
+Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 43 tests, about 5 minutes on the dev laptop (mostly git process start-up on Windows).
 
 - **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing.
 - **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check.
 - **LockProtocolTests:** a real concurrent acquire race (exactly one wins); heartbeat and publish after a takeover are both rejected and leave GitHub untouched; no commit is ever reused and every session commit's parent is the base; pending pushes resolve as landed / not landed / unknown; an offline publish followed by a "restart" re-pushes the **identical** final sha; discard releases the base world with a fresh commit.
 - **ServerTests** (FakeServer as a separate JVM): readiness via RCON, players via `list`, clean stop; kill after the saved line when the server hangs; crash on start detected with its crash report; readiness can be cancelled.
+- **AdminTests** (`add-player`):
+  - only `pack.properties` changes (diff against the old tip), with a fresh commit and the lock untouched, and the next host whitelists the name;
+  - an already-listed name (any case) is a no-op;
+  - it refuses while someone else hosts, and on the host's own machine, and works once the world is free;
+  - it loses a race to someone pressing Play between its read and its push, then re-reads and refuses, so the host's lock stands;
+  - invalid names and a missing clone are refused;
+  - `withPlayers` keeps every other line byte for byte.
 - **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess.
 - **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. It binds to loopback only.
 - **Real checks (M5):**

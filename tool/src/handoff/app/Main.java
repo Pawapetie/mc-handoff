@@ -20,6 +20,7 @@ import java.util.Arrays;
  * <pre>
  *   play                 (default) open the Play window
  *   init-world [opts]    one-time: seed an empty GitHub repo with a new world
+ *   add-player NAME      add a Minecraft username to the world's player list (world must be free)
  *   status               print who holds the world
  *   --version
  * </pre>
@@ -39,8 +40,34 @@ public final class Main {
         switch (cmd) {
             case "play" -> play(cfg, log);
             case "init-world" -> InitWorld.run(cfg, Arrays.copyOfRange(args, 1, args.length), log);
+            case "add-player" -> System.exit(addPlayer(cfg, Arrays.copyOfRange(args, 1, args.length), log));
             case "status" -> status(cfg);
             default -> { System.err.println("unknown command: " + cmd); System.exit(2); }
+        }
+    }
+
+    private static int addPlayer(Config cfg, String[] args, Log log) {
+        if (args.length != 1) {
+            System.err.println("usage: add-player <Minecraft username>");
+            return 2;
+        }
+        // Same rule as Play: one tool process per computer at a time, so world-repo git calls never overlap.
+        if (!InstanceLock.acquire(cfg.stateDir)) {
+            System.err.println("Play is running on this computer. Close it first, then try again.");
+            return 1;
+        }
+        try {
+            AddPlayer.Outcome o = AddPlayer.run(cfg, args[0], log);
+            log.info("add-player " + args[0] + ": " + o.result());
+            (AddPlayer.exitCode(o.result()) == 0 ? System.out : System.err).println(o.message());
+            return AddPlayer.exitCode(o.result());
+        } catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            return 2;
+        } catch (Exception e) {
+            log.error("add-player failed", e);
+            System.err.println("Couldn't add the player: " + e.getMessage());
+            return 1;
         }
     }
 

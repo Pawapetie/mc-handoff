@@ -3,7 +3,7 @@
 _Last updated: 2026-12-12 (session 2)._
 
 ## ▶ Start here next session
-**Step 1 is done: the first real join worked and the session reached GitHub.** The next action is **step 2** (commit the pending docs, after asking), then step 3 (`add-player`). The ordered list is under "Next steps".
+**Steps 1–3 are done:** a real join, the docs commit, and `add-player` (D-020). **Next action: step 4, the desktop as a host** (ask before each install or key). Also open: a proposed hardening for a world missing `lock.properties` (see "Needs verification"). The ordered list is under "Next steps".
 
 **Launchers (user decision, 2026-12-12):**
 - **The user** launches with the **Modrinth App**, not TLauncher or Prism. Play can't start Modrinth, so it hosts and shows the address, and the user opens Modrinth and joins `localhost`. Once mods exist, a `client_mods_dir` setting should copy `pack/mods` into the Modrinth profile's `mods` folder. Check Modrinth's real folder layout before building that.
@@ -14,7 +14,7 @@ _Last updated: 2026-12-12 (session 2)._
 **Answer the user gave to "testing or ready?":** still testing. It's a working prototype, not yet for everyday use.
 
 ## Where we are
-- **Code:** PoC complete. `tool\build.ps1 test` → **37 passed, 0 failed** (about 4.5 min). Pushed to `mc-handoff`: last commit `1a4e836`.
+- **Code:** PoC complete, plus `add-player` (2026-12-12). `tool\build.ps1 test` → **43 passed, 0 failed** (283 s, 2026-12-12).
 - **Real runs on this laptop**, against `mc-world-test` with a real Fabric 26.3 server (2026-12-12):
   1. **Session 1** (init + first host): reserved in 6 s, the server ready in 22 s including the first-run download, auto-stopped (3-min test grace), saved, uploaded and released. A fresh world is 2.2 MB, and the upload was 0.22 MB compressed.
   2. **Session 2:** started through the real `Play.cmd` launcher. The desktop couldn't connect (it wasn't on the tailnet yet). The user stopped it with Stop & save: clean publish.
@@ -63,7 +63,11 @@ _Last updated: 2026-12-12 (session 2)._
 This is the order agreed with the user on 2026-12-12.
 1. ~~**Check that a played session reaches GitHub**~~ ✅ done (session 4 above).
 2. ~~**Commit and push the pending docs**~~ ✅ done 2026-12-12, approved by the user, who also had the template edit reverted. The commit also records D-019 (the laptop as a third host).
-3. **An `add-player <name>` command** (and maybe `remove-player`). It edits `players=` with a fresh lease commit through the tool's git queue, only when the lock is FREE, so nobody hand-edits the world repo again. Update DESIGN.md §2 (whitelist) and add tests.
+3. ~~**An `add-player <name>` command**~~ ✅ done 2026-12-12 (`AddPlayer.java`, D-020, DESIGN §2, README, `AdminTests` ×6).
+   - Usage: `java -jar dist/mc-handoff.jar add-player NAME` with Java 25, the Play window closed and the world FREE.
+   - Not yet run against real GitHub. Its first real use will be adding the friend's name, or the user may want `pawapetie` handled.
+   - `remove-player` was not built: it needs a whitelist sync (D-020).
+   - The user chose to **skip** the desktop-side "safe to leave" display (2026-12-12).
 4. **Desktop as host.**
    - Install Git for Windows and Temurin 25, create the desktop's own SSH key, and clone `mc-handoff`.
    - Fill in `local.properties`: point it at `mc-world-test` while testing; set `server_xmx` to suit the desktop's RAM (still unknown).
@@ -114,6 +118,15 @@ This is the order agreed with the user on 2026-12-12.
 - **A player added later** (`payTVgamer` in `players=`) is whitelisted by the next host. They can join, and their player data, world changes and the auto-stop all end up in one clean publish.
 
 ## Needs verification (assumptions in the code)
+- **Found 2026-12-12 (existing weakness, not fixed, needs the user's OK):**
+  - A tip **without `lock.properties` parses as FREE**: `LockInfo.parse(null)` falls back to the defaults.
+  - Had Play run during the 2-min broken window (`99c7f27`), it would have:
+    - decided HOST;
+    - `resetHardClean`ed the local clone to the near-empty tree, deleting the world files from the working tree; with `.gitignore` also gone, `clean -fd` would have removed the server's `libraries/`, `versions/` and `.fabric/` caches too;
+    - taken the lock on top of that tree;
+    - then failed to start (no `fabric-server-launch.jar`) and released it.
+  - Nothing would have been lost from git history, but it's nasty, and a broken tip that still had the jar could have started a fresh world.
+  - **Proposed fix:** Play and recovery refuse a tip that lacks `lock.properties` or `pack.properties`, with a "the shared world looks damaged" message and no reset. `add-player` already refuses.
 - **Lock contention on real GitHub:** a real two-machine race and takeover; only tested locally so far.
 - **Windows sleep blocker (FFM):** confirm it holds the machine awake with `powercfg /requests` while hosting.
 - **Power-cut recovery on real hardware:** kill the tool and the server mid-session and check the recovery dialog.

@@ -49,7 +49,8 @@ dist/                built jar (mc-handoff.jar)
 - **Java 25 only. No external libraries.** The tool includes a small JSON reader and an RCON client.
 - **All git operations on the world repo go through a single serialized queue.** Two concurrent pushes would invalidate each other's lease.
 - **Every write to the world repo is a lease (CAS) push** with an explicit expected sha, using a **fresh commit**. Never plain `--force`, and never re-push a commit that `main` already pointed to.
-- **Record in-flight shas in the journal before pushing.** After any failure, decide the outcome only from `git ls-remote`.
+- **Record in-flight shas in the journal before pushing** (session pushes; `add-player` is idempotent and journal-free, D-020). After any failure, decide the outcome only from `git ls-remote`.
+- **Never hand-edit the world repo** (not even with git plumbing). Change it only through the tool; to add a player, use `add-player`.
 - **Files the tool writes use `\n` and UTC timestamps.** Journal writes are fsynced (force, then atomic move).
 - **User-facing messages are plain language.** The friend isn't technical about git.
 - **Commit hygiene:** mark the macOS launcher executable when committing (`git add --chmod=+x launchers/macos/Play.app/Contents/MacOS/play`).

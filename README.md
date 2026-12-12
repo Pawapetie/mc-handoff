@@ -52,9 +52,16 @@ On a Mac, click **Allow** when macOS asks whether Java may accept incoming conne
    ```
    Use the Java 25 `java`, not an older one on PATH. This picks the latest stable Fabric loader for 26.3, adds the Fabric server launcher, and uploads the empty world skeleton. Put shared mods in the world repo's `pack/mods/`.
 
+### Adding a player
+Do this when nobody is playing, with the Play window closed, on a computer that has pressed Play at least once:
+```
+java -jar dist/mc-handoff.jar add-player TheirMinecraftName
+```
+(Use the Java 25 `java`; on Windows, `"C:\Program Files\Eclipse Adoptium\jdk-25…\bin\java.exe"`.) It adds the name to the world's player list on GitHub and changes nothing else. The next time anyone hosts, the name is put on the whitelist. If someone is playing, it says so and changes nothing; just run it again later. Never edit the world repo by hand.
+
 ## For developers
 
 - **Build:** `powershell -ExecutionPolicy Bypass -File tool\build.ps1` (Windows) or `tool/build.sh`. Output: `dist/mc-handoff.jar`.
 - **Test:** add `test`, plus an optional name filter, e.g. `tool\build.ps1 test Controller`. The tests use local bare git repos as GitHub and a FakeServer as Minecraft.
 - **Docs:** [docs/STATUS.md](docs/STATUS.md) (where things stand), [docs/DECISIONS.md](docs/DECISIONS.md) (why), [docs/DESIGN.md](docs/DESIGN.md) (spec).
-- **Rules:** Java 25, no external libraries. Every write to the world repo is a lease push of a fresh commit, journaled first. See [CLAUDE.md](CLAUDE.md).
+- **Rules:** Java 25, no external libraries. Every write to the world repo is a lease push of a fresh commit; session pushes are journaled first (`add-player` is idempotent instead, D-020). See [CLAUDE.md](CLAUDE.md).

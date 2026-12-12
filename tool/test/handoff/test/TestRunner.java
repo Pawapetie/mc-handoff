@@ -17,6 +17,7 @@ public final class TestRunner {
             RepoTests.class,
             LockProtocolTests.class,
             ServerTests.class,
+            AdminTests.class,
             ControllerTests.class);
 
     public static void main(String[] args) {
