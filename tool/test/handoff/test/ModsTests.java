@@ -228,10 +228,10 @@ public final class ModsTests {
         sm.refresh(shared);
 
         TestJars.fabric(folder, "cool.jar", "cool", "1", "\"depends\":{\"fabric\":\"*\",\"fabric-networking-api-v1\":\"*\","
-                + "\"fabricloader\":\">=0.16\",\"java\":\">=21\",\"minecraft\":[\"1.21.4\",\"26.3\"]}");
+                + "\"fabricloader\":\">=0.16\",\"java\":\">=21\",\"mixinextras\":\">=0.5.0\",\"minecraft\":[\"1.21.4\",\"26.3\"]}");
         ModPlan ok = ModPlan.build(shared, folder, sm.refresh(shared), "26.3", "0.20.1", MAX);
         eq(List.of(), ok.problems, "no problems");
-        eq(List.of(), ok.warnings, "bundled modules satisfy dependencies");
+        eq(List.of(), ok.warnings, "bundled modules and the loader's own mixinextras satisfy dependencies");
         eq(List.of("Add: Cool 1"), ok.lines, "one addition");
 
         TestJars.fabric(folder, "needy.jar", "needy", "1", "\"depends\":{\"missing-lib\":\"*\"}");

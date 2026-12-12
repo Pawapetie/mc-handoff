@@ -1,6 +1,18 @@
 # Status
 
-_Last updated: 2026-12-12, end of session 3. Next session (4): try the Server mods folder with real mods, then server settings._
+_Last updated: 2026-12-12, session 4. Next: server manageability (console + settings), see "Start here"._
+
+**Session 4 in short:** the user added real server mods themselves, through the Server mods folder on the **real world** (laptop hosting, desktop playing), and played. Checked by Claude from the laptop's real data folder, everything is healthy:
+- **Real mods check: passed.** Laptop session 14:27 added FerriteCore. Session `f0834dc` (16:53–17:07 local) added 11 more: Fabric API 0.169.0, Lithium, C2ME (alpha), ScalableLux (alpha), Krypton, ServerCore, TT20, VTPS, Cloth Config, ZConfig, Fast Noise.
+  - The server loaded 88 mods (bundled modules included) and was ready 12 s after Play.
+  - `payTVgamer` joined from the desktop and played about 11 min. Stop & save was CLEAN, and SAVING and the publish were APPLIED.
+  - `pack/mods` = `server-mods` = `server-mods.synced` (12 jars, 10.6 MB). The mods' `server/config/` files are published too (c2me, lithium, servercore, tt20, zfastnoise).
+- **Lock FREE seq 46; local = remote `f0834dc`;** working tree clean; nothing running.
+- **Chunks are still vanilla zlib**, so the world stays readable without C2ME.
+- **World:** 3,418 overworld chunks; no Nether or End yet. The tracked world tree is 20 MB.
+- **Player:** 27.5 min played, no deaths, food 6/20, empty inventory. The items (30 oak logs, wooden sword and axe) are in a chest at (550, 71, 377) beside the crafting table.
+- **Bug fixed (pushed with the user's OK):** `ModPlan.BUILT_IN` lacked `mixinextras`. Fabric Loader ≥0.15 provides it, so Lithium got a false "needs mixinextras … or the server won't start" warning. It's now built in, and `ModsTests` covers it (57 passed).
+- **The user's next goal:** server manageability. "Right now there is no console or config file in which I can interact with the server at all, which is extremely crucial."
 
 **Session 3 in short:** the user asked for drag-and-drop mod management in the Play window (no commands, no client sync) and approved each piece: the full-list Server mods folder, the start screen, stopping the Prism copy, and dropping jars onto the window. All of it was built, tested (57 passed) and pushed as `db7ff0a`. The user ended the session there; this end-of-session update was committed and pushed with their OK.
 

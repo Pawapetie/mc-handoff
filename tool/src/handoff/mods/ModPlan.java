@@ -24,8 +24,8 @@ import java.util.stream.Stream;
  * A new file with the same mod id as an untouched shared file is an update: the old file goes.
  */
 public final class ModPlan {
-    /** Dependencies every server has (or that aren't mods). */
-    private static final Set<String> BUILT_IN = Set.of("minecraft", "java", "fabricloader", "fabric-loader");
+    /** Dependencies every server has (or that aren't mods). Fabric Loader 0.15+ itself provides "mixinextras". */
+    private static final Set<String> BUILT_IN = Set.of("minecraft", "java", "fabricloader", "fabric-loader", "mixinextras");
 
     public final List<ServerMods.Change> changes;
     /** Shared files to delete because a new version of the same mod replaces them. */
