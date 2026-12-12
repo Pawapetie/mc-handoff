@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-12, session 4. Next: a real check of the console, Server settings folder and restart (tool 0.3.0), see "Start here"._
+_Last updated: 2026-12-12, end of session 4. Next session (5): write `docs/SETUP-mac.md` for the friend's Mac, like `SETUP-desktop.md` (the user's request). See "Start here"._
 
 **Session 4 in short:**
 1. **Status check of the real world.** The user added real server mods themselves, through the Server mods folder on the **real world** (laptop hosting, desktop playing), and played. Checked by Claude from the laptop's real data folder, everything is healthy:
@@ -19,19 +19,24 @@ _Last updated: 2026-12-12, session 4. Next: a real check of the console, Server 
    - **Server settings folder (D-027):** `~/MinecraftHandoff/server-settings/` with `server.properties` (↔ `server/server.base.properties`) and `config/` (↔ `server/config/`). It uses the same three-way sync as mods (now the shared `SyncedFolder` class) and is checked before use: managed keys refused (`online-mode`, whitelist, port, RCON, and now **`level-name`**, pinned to `world`), bad values refused, changes listed `old → new`.
    - **Restart server button (D-027):** applies waiting mod and settings changes mid-session, under the same lock. A failed start is undone and the server starts as before.
    - Tests: **63** (6 new). The full run gave 62/63: an old join test expected the previous wording ("will be added", now "will be used"). Fixed, then re-run on the final build with every new and affected test. Docs: DESIGN §3, §3.1, §3.2 (new), §5.1, §5.2, §9, §10; README; DECISIONS D-025–D-027.
-   - Not yet tried against a real server, and the new window layout hasn't been looked at.
+4. **First real use of 0.3.0, on the real world** (laptop hosting, 18:02–18:03 local, commit `761d56a`):
+   - Server ready in 12 s; `op payTVgamer` → "Made payTVgamer a server operator". `server/ops.json` (level 4, the real UUID) was published with the session.
+   - The user typed `time set day` in the console: **"it worked just fine"** (the user's words).
+   - Stop & save: CLEAN, SAVING and the publish were APPLIED. Lock FREE seq 49; local = remote `761d56a`.
+   - The `server-settings` folder was created and filled (`server.properties` + `config/`).
+   - **Not tried yet:** Restart server, a real settings edit, in-game commands as an operator (nobody joined that session), and a deliberate look at the window layout.
+5. The user ended the session there ("log it and call it a day").
 
 ## ▶ Start here next session
-1. Session 4's work (code, docs, `dist/mc-handoff.jar` 0.3.0) was committed to `main` and pushed with the user's OK (2026-12-12). Every Play launcher picks it up on its next `git pull`. Check `git status` for anything newer.
-2. **Real check of tool 0.3.0** on this laptop with the **test data folder** first (`-Dhandoff.dataDir=C:\Users\mands\MinecraftHandoff-test`, world `mc-world-test`), then on the real world when the user is happy. Everything below is tested only with FakeServer so far:
-   - the console shows the real server's log and real command replies (`time set day`, `gamerule …`, `list`), and `stop` saves and uploads;
-   - `op payTVgamer` happens at start (check `ops.json` on GitHub), and in-game commands work from the desktop;
-   - Server settings: change `view-distance` / `motd`, edit a mod config (e.g. `config/c2me.toml`), press Restart server, confirm the real server restarts with them (log, in-game) and that the session publishes them;
-   - **restart on a real 26.3 server:** the ports (25565 and RCON 25575) must be free again right after the stop; if a restart shows "didn't start" with a bind error, add a short wait before starting again;
-   - the window layout with the console (about 760 px wide), and whether the Modrinth/desktop player gets disconnected and can rejoin cleanly after a restart.
-3. **Ask first, still unanswered:**
-   - **step 6** (the friend's Mac): asked in sessions 3 and 4, no answer yet;
-   - whether to add `pawapetie` to the real world (with D-026 it would also become an operator).
+1. **Session 5's task (the user, 2026-12-12): write `docs/SETUP-mac.md`**, a step-by-step guide for the friend's Apple Silicon MacBook, like [SETUP-desktop.md](SETUP-desktop.md). Follow that guide's structure, adapted to macOS and to the friend, who isn't technical about git: install Git and Java 25, their own GitHub key, get the Play tool, settings for this computer, network access, a test hand-off, "if something goes wrong". See step 6 below for what the Mac needs. Before writing, **ask the user:**
+   - the friend's **Minecraft Java username** (for `add-player`) and **GitHub username** (for collaborator access);
+   - whether the friend has joined the **tailnet** yet, and whether the user wants the guide to cover the Tailscale grants (`tag:mc-host`, `tcp:25565`; DESIGN §11) or do those themselves;
+   - whether the Mac should start on `mc-world-test` (like the desktop did) or go straight to the real world;
+   - **Prism:** the friend's Prism instance for 26.3 + Fabric, and its folder name (`prism_instance`).
+   - Things to get right on macOS: Xcode Command Line Tools for git (`xcode-select --install`), Temurin 25 **aarch64** `.pkg`, the tool clone **not in Documents, Desktop or iCloud** (README; `Config.dataDirProblems` checks the data folder `~/MinecraftHandoff` the same way), `Play.app` from `launchers/macos` (Gatekeeper may block an unsigned app: right-click → Open), and the macOS firewall prompt for Java ("Allow"). `Play.app` and Prism auto-launch have **never run on a real Mac**: say so, and expect fixes.
+   - Client mods are each player's own business (D-023): the guide should tell the friend to put the needed client mods in their Prism instance themselves.
+2. **Still to try with 0.3.0** (whenever the user plays next): Restart server with a real settings edit (e.g. `view-distance` or `motd`, or `config/c2me.toml`). Check that the real server restarts with it, that the desktop player can rejoin, and that the session publishes it. The ports (25565, RCON 25575) must be free right after the stop: if a restart reports a bind error, add a short wait before starting again. Also: in-game commands as an operator from the desktop, and a look at the window layout.
+3. **Ask first, still unanswered:** whether to add `pawapetie` to the real world (with D-026 it would also become an operator).
 4. **Still open from session 2:**
    - step 7, laptop hosting chores: firewall tightening, lid setting, `tag:mc-host`;
    - the desktop's RAM, and whether a Windows Firewall prompt appeared there.
@@ -121,9 +126,9 @@ This is the order agreed with the user on 2026-12-12.
      - Size: world tree 11.7 MB; upload 5.25 MiB; whole repo 5.4 MiB.
      - `level.dat`: difficulty **hard**, hardcore off, survival, version 26.3. **Seed `7643460115318225051`** (from `world_gen_settings.dat`).
    - `pawapetie` is not in the real world's list (no answer yet). Add it with `add-player` if wanted.
-6. **The friend's Mac (Prism + PC Game Pass account).** The user and the friend planned to set this up together on the evening of 2026-12-12; ask what was done. Needed:
+6. **The friend's Mac (Prism + PC Game Pass account).** Next session writes the guide (`docs/SETUP-mac.md`, see "Start here"). Needed:
    - the friend's Java username, then `add-player <name>`;
-   - a Mac setup guide like `SETUP-desktop.md`, if still useful;
+   - a Mac setup guide like `SETUP-desktop.md`: **the user asked for it on 2026-12-12, for session 5**;
    - Install Xcode CLT (git), Temurin 25 (aarch64), Tailscale and Prism.
    - Invite them to the tailnet with grants (`tag:mc-host`, `tcp:25565`).
    - Give them an SSH key on their GitHub account and collaborator access to both repos, then clone `mc-handoff`.
