@@ -90,6 +90,26 @@ public final class WorldRepo {
 
     // ---------------------------------------------------------------- reading
 
+    /** The URL this clone fetches from (remote "origin"), or "" if there is none. */
+    public String originUrl() {
+        GitResult r = git.run(LOCAL, "remote", "get-url", "origin");
+        return r.ok() ? r.out().strip() : "";
+    }
+
+    /** Same repository? Ignores case, surrounding spaces, backslashes, and a trailing "/" or ".git". */
+    public static boolean sameRepoUrl(String a, String b) {
+        String x = normalizeUrl(a), y = normalizeUrl(b);
+        return !x.isEmpty() && x.equals(y);
+    }
+
+    private static String normalizeUrl(String u) {
+        String s = u == null ? "" : u.strip().replace('\\', '/').toLowerCase(Locale.ROOT);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(".git")) s = s.substring(0, s.length() - 4);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
     /** Current sha of main on GitHub, or null if the remote has no main yet. Network. */
     public String lsRemoteMain() throws GitException {
         GitResult r = git.run(NET, "ls-remote", "origin", MAIN);

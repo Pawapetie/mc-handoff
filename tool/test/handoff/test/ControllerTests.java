@@ -302,4 +302,26 @@ public final class ControllerTests {
         eq(0L, (long) ra.git().ok(Duration.ofSeconds(30), "branch", "--list", "backup/*").lines().count(),
                 "no backup branch made: nothing was reset");
     }
+
+    @Test public void playRefusesACopyOfADifferentWorldUntilItIsRenamed() throws Exception {
+        Fixture test = new Fixture("e2e-switch-test"), real = new Fixture("e2e-switch-real");
+        Fixture.Machine alice = test.machine("Alice");
+        test.initWorld(alice);                       // Alice's copy comes from the test world
+        real.initWorld(real.machine("Owner"));       // the real world is set up from another computer
+        String testTip = test.remoteMain(), realTip = real.remoteMain();
+
+        alice.cfg.worldRepoUrl = real.url;           // world_repo_url switched, folder not moved yet
+        ScriptedUi u = play(alice, new ScriptedUi());
+        eq(Ui.Tone.BAD, u.tone, "refused; events:\n" + u.dump());
+        contains(u.headline, "different world", "headline");
+        contains(u.detail, "rename", "says how to switch");
+        eq(testTip, test.remoteMain(), "test world untouched");
+        eq(realTip, real.remoteMain(), "real world untouched");
+        eq(AddPlayer.Result.WRONG_WORLD, AddPlayer.run(alice.cfg, "Carol", alice.log).result(), "add-player refuses too");
+
+        Files.move(alice.cfg.worldDir, alice.cfg.worldDir.resolveSibling("world-old"));   // the documented fix
+        good(play(alice, new ScriptedUi()));
+        eq("Alice", real.remoteLock().holderName, "Alice hosted the real world");
+        eq(testTip, test.remoteMain(), "the test world was never written");
+    }
 }

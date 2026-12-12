@@ -127,4 +127,12 @@ public final class RepoTests {
         check(Files.exists(a.world(WorldRepo.LOCK_FILE)), "working tree untouched");
         check(Files.exists(a.world("server/server.base.properties")), "world files untouched");
     }
+
+    @Test public void sameRepoUrlIgnoresSpellingButNotTheRepo() {
+        check(WorldRepo.sameRepoUrl("git@github.com:Pawapetie/mc-world.git", "git@github.com:pawapetie/MC-world"), "case, .git");
+        check(WorldRepo.sameRepoUrl(" C:\\x\\origin.git\\ ", "c:/x/origin.git"), "local paths: slashes, spaces");
+        check(!WorldRepo.sameRepoUrl("git@github.com:Pawapetie/mc-world-test.git", "git@github.com:Pawapetie/mc-world.git"),
+                "test world is not the real world");
+        check(!WorldRepo.sameRepoUrl("", ""), "empty never matches");
+    }
 }

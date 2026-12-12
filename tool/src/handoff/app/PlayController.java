@@ -230,6 +230,23 @@ public final class PlayController implements Runnable {
         if (!fatal.isEmpty()) throw new Finish(Ui.Tone.BAD, "Can't start yet", String.join("\n\n", fatal));
     }
 
+    /**
+     * The existing clone must come from the configured world repo (D-022). Otherwise changing world_repo_url
+     * (test world → real world) would silently keep using the old clone. Nothing is touched before this check.
+     */
+    private void requireSameWorld() throws Exception {
+        if (cfg.worldRepoUrl.isBlank()) return;   // not configured: keep using the existing clone (preflight rule)
+        String origin = repo.originUrl();
+        if (WorldRepo.sameRepoUrl(origin, cfg.worldRepoUrl)) return;
+        log.warn("world clone origin " + origin + " != world_repo_url " + cfg.worldRepoUrl);
+        String detail = "The world folder on this computer (" + cfg.worldDir + ") was downloaded from\n" + origin
+                + "\nbut Play is set up for\n" + cfg.worldRepoUrl + "\n\nNothing was changed. ";
+        detail += Files.exists(cfg.journalFile())
+                ? "This computer also has an unfinished session from the old world, so don't switch yet: ask for help."
+                : "To switch, close Play, rename that folder (for example to 'world-old'), and press Play again.";
+        throw new Finish(Ui.Tone.BAD, "This computer has a copy of a different world", detail);
+    }
+
     private void openRepo() throws Exception {
         repo = new WorldRepo(cfg.gitExe, cfg.worldDir, cfg.stateDir, cfg.machineName, cfg.authorEmail());
         lock = new LockProtocol(repo, cfg.journalFile(),
@@ -238,6 +255,7 @@ public final class PlayController implements Runnable {
             ui.status("Downloading the shared world…", "First time on this computer. This can take a while.");
             repo.cloneFrom(cfg.worldRepoUrl);
         } else {
+            requireSameWorld();
             repo.configure();
         }
         List<String> removed = repo.removeStaleLockFiles();

@@ -114,3 +114,17 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
   - `status` prints DAMAGED.
 - **Why not auto-repair:** guessing which earlier commit is "right" could throw away someone's session. Repair is a deliberate, by-hand job: restore the last good tree as a fresh commit with a lease push, as on 2026-12-12.
 - **Only the two files are checked.** A missing server launcher already fails safely ("server didn't start", world released unchanged), and the world folder is a black box.
+
+**D-022 (2026-12-12): Play refuses a world clone whose `origin` isn't `world_repo_url`. Switching worlds means renaming the old `world` folder (not editing the URL alone). The real world is `mc-world`.**
+- **Context:** going from `mc-world-test` to `mc-world`. Play only cloned when no `world` folder existed. With the URL changed but the old clone still there, it would have quietly kept hosting the test world.
+- **Choice:**
+  - `PlayController.requireSameWorld()` runs before anything touches an existing clone. `add-player` returns WRONG_WORLD, and `status` warns.
+  - The URLs are compared ignoring case, slashes, spaces and a trailing `.git`.
+  - The message says to rename the folder, or to ask for help if an unfinished session from the old world exists.
+  - There's no automatic switch: moving a folder that may hold an unpublished session is a deliberate, one-time step.
+- **Switch done 2026-12-12:**
+  - `config/shared.properties` `world_repo_url=git@github.com:Pawapetie/mc-world.git`.
+  - Laptop: the whole old data folder was moved to `~/MinecraftHandoff-test`, which keeps its `mc-world-test` override. Manual tests use `-Dhandoff.dataDir=…\MinecraftHandoff-test` there (D-019). The new `~/MinecraftHandoff` has `machine_name=Laptop`, `server_xmx=4G` and a new machine_id.
+  - Desktop: the user runs the one-time block in `docs/SETUP-desktop.md` (renames `world` to `world-test-old` and drops its `world_repo_url` line).
+- **World settings (user, 2026-12-12):** random seed, survival, **hard** difficulty. `world-template/server/server.base.properties` now defaults to `difficulty=hard`. `mc-world`'s initial commit is `51717cd`.
+- **Players:** `init-world --players payTVgamer` only. `pawapetie` was left out because the user hasn't said whether to keep it: adding later is one command, removing isn't built (D-020).

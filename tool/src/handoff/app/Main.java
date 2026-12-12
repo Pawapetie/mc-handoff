@@ -89,6 +89,10 @@ public final class Main {
     private static void status(Config cfg) throws Exception {
         WorldRepo repo = new WorldRepo(cfg.gitExe, cfg.worldDir, cfg.stateDir, cfg.machineName, cfg.authorEmail());
         if (!repo.exists()) { System.out.println("No local copy of the world yet."); return; }
+        System.out.println("world copy: " + cfg.worldDir + " (from " + repo.originUrl() + ")");
+        if (!cfg.worldRepoUrl.isBlank() && !WorldRepo.sameRepoUrl(repo.originUrl(), cfg.worldRepoUrl))
+            System.out.println("WARNING: Play is set up for " + cfg.worldRepoUrl + ", a different world. Play will refuse "
+                    + "until that folder is renamed.");
         repo.fetch();
         String tip = repo.originMain();
         System.out.println("main: " + tip);

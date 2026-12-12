@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 public final class AddPlayer {
     private AddPlayer() {}
 
-    public enum Result { ADDED, ALREADY_LISTED, BUSY, MY_SESSION, NO_LOCAL_COPY, UPDATE_TOOL, UNKNOWN }
+    public enum Result { ADDED, ALREADY_LISTED, BUSY, MY_SESSION, NO_LOCAL_COPY, WRONG_WORLD, UPDATE_TOOL, UNKNOWN }
 
     public record Outcome(Result result, String message) {}
 
@@ -53,6 +53,9 @@ public final class AddPlayer {
         if (!repo.exists())
             return new Outcome(Result.NO_LOCAL_COPY,
                     "This computer doesn't have a copy of the world yet. Press Play once, then try again.");
+        if (!cfg.worldRepoUrl.isBlank() && !WorldRepo.sameRepoUrl(repo.originUrl(), cfg.worldRepoUrl))
+            return new Outcome(Result.WRONG_WORLD, "This computer's copy of the world (" + cfg.worldDir
+                    + ") comes from " + repo.originUrl() + ", not " + cfg.worldRepoUrl + ". Press Play to see how to switch.");
 
         for (int attempt = 1; attempt <= ATTEMPTS; attempt++) {
             repo.fetch();

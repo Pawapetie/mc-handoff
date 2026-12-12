@@ -47,9 +47,8 @@ Change `4G` below if needed, then run:
 ```powershell
 $dir = "$env:USERPROFILE\MinecraftHandoff\state"
 New-Item -ItemType Directory -Force $dir | Out-Null
-[IO.File]::WriteAllText("$dir\local.properties", "# Per-machine settings for the Play tool`nmachine_name=Desktop`nserver_xmx=4G`nworld_repo_url=git@github.com:Pawapetie/mc-world-test.git`n")
+[IO.File]::WriteAllText("$dir\local.properties", "# Per-machine settings for the Play tool`nmachine_name=Desktop`nserver_xmx=4G`n")
 ```
-(`world_repo_url` points at the **test world** for now. It's removed once the real world exists.)
 
 ### 5. Firewall: let in Tailscale only
 Open PowerShell **as administrator**: Start → type `powershell` → **Run as administrator**. Then:
@@ -62,7 +61,7 @@ This lets in only devices on your Tailscale network, and only to Minecraft. (If 
 ---
 
 ### 6. Test the hand-off: desktop → laptop → desktop
-You need a **26.3** profile in the Modrinth App. Plain vanilla is fine, because the test world has no mods.
+You need a **26.3** profile in the Modrinth App. Plain vanilla is fine until the world has mods.
 
 **A. Desktop hosts**
 1. Double-click **Play**. The first time, accept the **Minecraft EULA**. The first start downloads server files, so it takes about a minute.
@@ -84,3 +83,19 @@ You need a **26.3** profile in the Modrinth App. Plain vanilla is fine, because 
 ### If something goes wrong
 Don't retry over and over. Note what the Play window says (the **Details** button shows more) and send Claude the newest file in
 `%USERPROFILE%\MinecraftHandoff\state\logs\`. Also tell Claude your **Installed RAM**.
+
+---
+
+### One time: switch the desktop from the test world to the real world
+Do this **once**, after Claude has set up the real world (`mc-world`). **Close the Play window first.** Then, in PowerShell:
+```powershell
+$d = "$env:USERPROFILE\MinecraftHandoff"
+if (Test-Path "$d\state\session.journal") { "STOP: a session isn't finished. Press Play, let it finish, then run this again." } else {
+  Rename-Item "$d\world" "world-test-old"
+  $f = "$d\state\local.properties"
+  $keep = Get-Content $f | Where-Object { $_ -notmatch '^world_repo_url=' }
+  [IO.File]::WriteAllText($f, (($keep -join "`n") + "`n"))
+  "Done. Press Play."
+}
+```
+This keeps the test world as `world-test-old` (you can delete it later) and removes the test-world line from the settings. Then press **Play**: it updates itself, downloads the real world, and hosts it. The first start downloads the server files again, so it takes about a minute.

@@ -3,7 +3,7 @@
 _Last updated: 2026-12-12 (session 2)._
 
 ## ▶ Start here next session
-**Steps 1–3 are done:** a real join, the docs commit, and `add-player` (D-020), plus the **damaged-world guard** (D-021). **Step 4 (desktop as host) is done** as well, with a real desktop → laptop hand-off. **Next action: step 5, the real world.** The user creates the `mc-world` repo first; see the step for the folder-switch caveat. The ordered list is under "Next steps".
+**Steps 1–4 are done, and step 5 is nearly done (2026-12-12):** the real world `mc-world` exists. It's fresh, with a random seed, **hard** difficulty and survival, and `players=payTVgamer`. Config points at it, and the laptop is switched. **Next:** the user switches the desktop (the one-time block at the end of `docs/SETUP-desktop.md`), then plays the **first real session**, which generates the terrain. Then step 6 (the friend's Mac).
 
 **Launchers (user decision, 2026-12-12):**
 - **The user** launches with the **Modrinth App**, not TLauncher or Prism. Play can't start Modrinth, so it hosts and shows the address, and the user opens Modrinth and joins `localhost`. Once mods exist, a `client_mods_dir` setting should copy `pack/mods` into the Modrinth profile's `mods` folder. Check Modrinth's real folder layout before building that.
@@ -14,7 +14,7 @@ _Last updated: 2026-12-12 (session 2)._
 **Answer the user gave to "testing or ready?":** still testing. It's a working prototype, not yet for everyday use.
 
 ## Where we are
-- **Code:** PoC complete, plus `add-player` (2026-12-12). `tool\build.ps1 test` → **46 passed, 0 failed** (319 s, 2026-12-12).
+- **Code:** PoC complete, plus `add-player`, the damaged-world guard and the same-world check (2026-12-12). `tool\build.ps1 test` → **48 passed, 0 failed** (333 s, 2026-12-12).
 - **Real runs on this laptop**, against `mc-world-test` with a real Fabric 26.3 server (2026-12-12):
   1. **Session 1** (init + first host): reserved in 6 s, the server ready in 22 s including the first-run download, auto-stopped (3-min test grace), saved, uploaded and released. A fresh world is 2.2 MB, and the upload was 0.22 MB compressed.
   2. **Session 2:** started through the real `Play.cmd` launcher. The desktop couldn't connect (it wasn't on the tailnet yet). The user stopped it with Stop & save: clean publish.
@@ -45,7 +45,8 @@ _Last updated: 2026-12-12 (session 2)._
 - **Laptop** (dev machine and current test host, and a **real host** from now on, D-019; 13.7 GB RAM, Ryzen 5 6600HS, battery):
   - Tailscale name **babel**, `100.83.7.41`, logged in as `pawapetie@…`. Its Wi-Fi LAN IP is `192.168.1.101` (profile Public).
   - JDK: `C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`.
-  - Data folder `C:\Users\mands\MinecraftHandoff\`. Its `state\local.properties` has `machine_name=Laptop (dev)`, `server_xmx=2G`, `world_repo_url=git@github.com:Pawapetie/mc-world-test.git` and `eula_accepted=true`; the short test timers were removed.
+  - **Real** data folder `C:\Users\mands\MinecraftHandoff\` (since 2026-12-12): `machine_name=Laptop`, `server_xmx=4G`, `eula_accepted=true`, machine_id `542f9c6d-…`, no overrides. Clone of `mc-world`.
+  - **Test** data folder `C:\Users\mands\MinecraftHandoff-test\`: the old one, with `Laptop (dev)`, `world_repo_url=…mc-world-test`, `server_xmx=2G` and its logs. For manual tests: `java -Dhandoff.dataDir=C:\Users\mands\MinecraftHandoff-test -jar dist\mc-handoff.jar …` (Play.cmd always uses the real folder).
   - The world clone is in `world\`. Logs are in `state\logs\` (`tool-<date>.log`, `server-console.log`).
   - **Firewall:** the user clicked *Allow* on the Java prompt, so there are inbound **Allow** rules "OpenJDK Platform binary" (TCP+UDP) for that `java.exe` on **Private and Public**. That's broader than needed. **To do (admin):** replace them with a Tailscale-only rule (`-RemoteAddress 100.64.0.0/10`, port 25565; see README).
 - **Desktop:**
@@ -56,7 +57,7 @@ _Last updated: 2026-12-12 (session 2)._
 - **GitHub (user Pawapetie):**
   - `mc-handoff` (tool, pushed);
   - `mc-world-test` (test world: Fabric loader 0.20.1, installer 1.1.2, `players=pawapetie,payTVgamer`, lock FREE).
-  - The real `mc-world` doesn't exist yet. `config/shared.properties` `world_repo_url` is still empty on purpose.
+  - **`mc-world` (the real world)**, created 2026-12-12 by `init-world --players payTVgamer`: initial commit `51717cd`, Fabric loader 0.20.1, installer 1.1.2, difficulty hard, lock FREE seq 0. **No terrain yet**: the first host generates it. `config/shared.properties` `world_repo_url` points at it.
 - **Laptop SSH key:** `~/.ssh/id_ed25519` ("mc-handoff laptop", `SHA256:jdf4fAL0r188opDBopdn9nkNzWef9wsiRpozX5HH9dI`), added to the Pawapetie account. GitHub's host key is pinned in `known_hosts`. **For the laptop only:** the desktop and the friend each get their own key.
 
 ## Next steps (in order)
@@ -80,14 +81,13 @@ This is the order agreed with the user on 2026-12-12.
    - Add the Tailscale-only firewall rule.
    - Then hand the world **desktop → laptop → desktop**.
    - Ask before every install or key creation.
-5. **The real world:**
-   - **Caveat (found 2026-12-12):** Play never checks that the existing clone's `origin` matches `world_repo_url`, so changing the URL alone would keep using the **test** world. Before switching:
-     - add a check (refuse with a plain message if `origin` ≠ `world_repo_url`);
-     - move each machine's `MinecraftHandoff\world` aside: on the laptop, keep it under `MinecraftHandoff-test` for `-Dhandoff.dataDir` tests.
-   - The user creates an empty private `mc-world` (no branch protection).
-   - Run `init-world --players payTVgamer,<friend>`.
-   - Set `world_repo_url` in `config/shared.properties`, then commit and push (ask first).
-   - Remove the laptop's `world_repo_url` override.
+5. **The real world**: nearly done (2026-12-12):
+   - ✅ Same-world check (D-022): Play, `add-player` and `status` refuse or warn when a clone's `origin` ≠ `world_repo_url`.
+   - ✅ The user created `mc-world`. `init-world --players payTVgamer` ran, with `difficulty=hard` now the template default, as the user chose (random seed, survival).
+   - ✅ `config/shared.properties` `world_repo_url=git@github.com:Pawapetie/mc-world.git`. The laptop's data was moved to `MinecraftHandoff-test` and its new real folder cloned `mc-world`.
+   - ⏳ **Desktop:** the user runs the one-time block at the end of `docs/SETUP-desktop.md`.
+   - ⏳ **First real session** (it generates the terrain): check the publish and size afterwards.
+   - `pawapetie` is not in the real world's list (no answer yet). Add it with `add-player` if wanted.
 6. **The friend's Mac (Prism + PC Game Pass account):**
    - Install Xcode CLT (git), Temurin 25 (aarch64), Tailscale and Prism.
    - Invite them to the tailnet with grants (`tag:mc-host`, `tcp:25565`).
