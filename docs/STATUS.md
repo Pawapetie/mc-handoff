@@ -3,7 +3,7 @@
 _Last updated: 2026-12-12 (session 2)._
 
 ## ▶ Start here next session
-**Steps 1–3 are done:** a real join, the docs commit, and `add-player` (D-020), plus the **damaged-world guard** (D-021). **Next action: step 4, the desktop as a host** (ask before each install or key). The ordered list is under "Next steps".
+**Steps 1–3 are done:** a real join, the docs commit, and `add-player` (D-020), plus the **damaged-world guard** (D-021). **Step 4 (desktop as host) is done** as well, with a real desktop → laptop hand-off. **Next action: step 5, the real world.** The user creates the `mc-world` repo first; see the step for the folder-switch caveat. The ordered list is under "Next steps".
 
 **Launchers (user decision, 2026-12-12):**
 - **The user** launches with the **Modrinth App**, not TLauncher or Prism. Play can't start Modrinth, so it hosts and shows the address, and the user opens Modrinth and joins `localhost`. Once mods exist, a `client_mods_dir` setting should copy `pack/mods` into the Modrinth profile's `mods` folder. Check Modrinth's real folder layout before building that.
@@ -68,13 +68,22 @@ This is the order agreed with the user on 2026-12-12.
    - Not yet run against real GitHub. Its first real use will be adding the friend's name, or the user may want `pawapetie` handled.
    - `remove-player` was not built: it needs a whitelist sync (D-020).
    - The user chose to **skip** the desktop-side "safe to leave" display (2026-12-12).
-4. **Desktop as host.**
+4. ~~**Desktop as host.**~~ ✅ done 2026-12-12 by the user, following **[docs/SETUP-desktop.md](SETUP-desktop.md)**.
+   - **The real hand-off was verified** in `mc-world-test`:
+     - Desktop session `60e0e03` (12:33–12:38 local), then Laptop session `9838d6b` (12:39–12:40).
+     - `payTVgamer` joined the laptop from the desktop and spawned at their saved position (17.6, 68, 3.7), not world spawn: player data carried over.
+     - Stop & save then publish: APPLIED. Lock FREE seq 52; local = remote.
+   - **Still unknown:** the desktop's RAM (`server_xmx`), and whether a Windows Firewall prompt appeared there despite the program rule.
+   - The original sub-steps, now done:
    - Install Git for Windows and Temurin 25, create the desktop's own SSH key, and clone `mc-handoff`.
    - Fill in `local.properties`: point it at `mc-world-test` while testing; set `server_xmx` to suit the desktop's RAM (still unknown).
    - Add the Tailscale-only firewall rule.
    - Then hand the world **desktop → laptop → desktop**.
    - Ask before every install or key creation.
 5. **The real world:**
+   - **Caveat (found 2026-12-12):** Play never checks that the existing clone's `origin` matches `world_repo_url`, so changing the URL alone would keep using the **test** world. Before switching:
+     - add a check (refuse with a plain message if `origin` ≠ `world_repo_url`);
+     - move each machine's `MinecraftHandoff\world` aside: on the laptop, keep it under `MinecraftHandoff-test` for `-Dhandoff.dataDir` tests.
    - The user creates an empty private `mc-world` (no branch protection).
    - Run `init-world --players payTVgamer,<friend>`.
    - Set `world_repo_url` in `config/shared.properties`, then commit and push (ask first).
