@@ -23,6 +23,9 @@ import handoff.server.ServerFiles;
 import handoff.server.ServerLog;
 import handoff.server.ServerProcess;
 import handoff.server.SleepBlocker;
+import handoff.settings.ServerSettings;
+import handoff.settings.SettingsPlan;
+import handoff.sync.SyncedFolder;
 import handoff.util.Clock;
 import handoff.util.Log;
 import handoff.util.Os;
@@ -35,6 +38,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -46,7 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class PlayController implements Runnable {
 
-    public enum Stage { STARTING, DECIDING, WAITING, ACQUIRING, PREPARING, HOSTING, STOPPING, PUBLISHING, DONE }
+    public enum Stage { STARTING, DECIDING, WAITING, ACQUIRING, PREPARING, HOSTING, RESTARTING, STOPPING, PUBLISHING, DONE }
 
     /** Thrown to end the flow with a final message. */
     private static final class Finish extends RuntimeException {
@@ -64,6 +69,11 @@ public final class PlayController implements Runnable {
 
     private enum RecoveryResult { PROCEED, RESUME_ALIVE, RESUME_DEAD }
 
+    /** "Cancel" in a restart's dialogs: keep hosting as before. */
+    private static final class RestartCancelled extends RuntimeException {
+        RestartCancelled() { super(null, null, false, false); }
+    }
+
     private final Config cfg;
     private final Ui ui;
     private final Clock clock;
@@ -73,8 +83,11 @@ public final class PlayController implements Runnable {
     private LockProtocol lock;
     private Pack pack = Pack.parse("");
     private final ServerMods mods;
+    private final ServerSettings settings;
     /** Server mod changes the player confirmed for this session (applied once the lock is ours), or null. */
     private ModPlan modsToApply;
+    /** Server settings changes the player confirmed for this session, or null. */
+    private SettingsPlan settingsToApply;
 
     private volatile Stage stage = Stage.STARTING;
     private final AtomicBoolean stopRequested = new AtomicBoolean();
@@ -82,6 +95,7 @@ public final class PlayController implements Runnable {
     private final AtomicBoolean leaveAnyway = new AtomicBoolean();
     private final AtomicBoolean openMinecraft = new AtomicBoolean();
     private final AtomicBoolean keepRunning = new AtomicBoolean();
+    private final AtomicBoolean restartRequested = new AtomicBoolean();
     private volatile boolean lockLost;
     private volatile String lockLostTo = "";
 
@@ -94,6 +108,9 @@ public final class PlayController implements Runnable {
     private volatile boolean offlineBannerShown;   // only clear the banner we set ourselves
     private int rconPort;
     private String rconPassword = "";
+    private List<String> serverCommand = List.of();
+    /** Shown once under "Hosting" (e.g. what a restart did). */
+    private volatile String hostingNote = "";
 
     public PlayController(Config cfg, Ui ui, Clock clock, Log log) {
         this.cfg = cfg;
@@ -101,6 +118,7 @@ public final class PlayController implements Runnable {
         this.clock = clock;
         this.log = log;
         this.mods = new ServerMods(cfg.serverModsDir(), cfg.serverModsSnapshot());
+        this.settings = new ServerSettings(cfg.serverSettingsDir(), cfg.serverSettingsSnapshot());
     }
 
     // ------------------------------------------------------------------ signals from the UI
@@ -117,10 +135,42 @@ public final class PlayController implements Runnable {
 
     public void cancel() { cancelRequested.set(true); stopRequested.set(true); }
 
+    /** Restart the server (while hosting), applying waiting changes from the Server mods and Server settings folders. */
+    public void requestRestart() { restartRequested.set(true); }
+
+    /** A restart was asked for and hasn't finished yet. */
+    public boolean restartPending() { return restartRequested.get() || stage == Stage.RESTARTING; }
+
+    /**
+     * A command typed in the server console (DESIGN.md §5.2 step 6): sent to the server over RCON while hosting.
+     * {@code stop} means "Stop & save now", so the session is always saved and uploaded. Returns what to show.
+     */
+    public String command(String text) {
+        String cmd = text == null ? "" : text.strip();
+        if (cmd.startsWith("/")) cmd = cmd.substring(1).strip();
+        if (cmd.isEmpty()) return "";
+        ServerProcess s = server;
+        if (stage != Stage.HOSTING || s == null || !s.alive()) return "The server isn't running right now.";
+        String verb = cmd.split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+        if (verb.equals("stop")) {
+            log.info("console: stop (as Stop & save now)");
+            requestStop();
+            return "Stopping and saving the world (the same as 'Stop & save now').";
+        }
+        log.info("console: " + cmd);
+        try {
+            String reply = ServerLog.plainText(s.rcon(cmd)).strip();
+            return reply.isEmpty() ? "(done)" : reply;
+        } catch (IOException e) {
+            log.warn("console command failed: " + e.getMessage());
+            return "The server didn't answer (" + e.getMessage() + ").";
+        }
+    }
+
     /** True while the world on this computer has unsaved/unuploaded changes or the lock is held. */
     public boolean busy() {
         return switch (stage) {
-            case ACQUIRING, PREPARING, HOSTING, STOPPING, PUBLISHING -> true;
+            case ACQUIRING, PREPARING, HOSTING, RESTARTING, STOPPING, PUBLISHING -> true;
             default -> false;
         };
     }
@@ -446,7 +496,8 @@ public final class PlayController implements Runnable {
             log.warn("unexpected local changes before hosting; backed up as " + name);
         }
         repo.resetHardClean(tip);
-        modsToApply = planServerMods();
+        modsToApply = planServerMods(false);
+        settingsToApply = planServerSettings(false);
         String joinAddress = !cfg.joinAddressOverride.isBlank() ? cfg.joinAddressOverride
                 : Net.tailscaleIPv4().map(ip -> ip + ":" + cfg.serverPort).orElse("");
         if (joinAddress.isEmpty())
@@ -475,17 +526,17 @@ public final class PlayController implements Runnable {
         if (reattach) {
             rconPort = j.rconPort;
             rconPassword = j.rconPassword;
-            server = ServerProcess.attach(j.serverPid, spec(List.of()), log, line -> ui.log("[server] " + line));
+            serverCommand = command();
+            server = ServerProcess.attach(j.serverPid, spec(List.of()), log, ui::serverLine);
             sleepBlocker = SleepBlocker.start(server.pid(), log);
             ui.status("Back in your session", "The server was still running; carrying on.");
         } else {
-            List<String> command;
             try {
-                command = prepare(serverDir);
+                serverCommand = prepare(serverDir);
                 ui.status("Starting the server…", firstRun(serverDir)
                         ? "First time on this computer: downloading Minecraft server files. This can take a few minutes."
                         : "This usually takes under a minute.");
-                server = ServerProcess.start(spec(command), log, line -> ui.log("[server] " + line));
+                server = ServerProcess.start(spec(serverCommand), log, ui::serverLine);
             } catch (Finish f) {
                 throw f;
             } catch (Exception e) {
@@ -498,11 +549,16 @@ public final class PlayController implements Runnable {
             ServerProcess.Ready r = server.awaitReady(cfg.readyTimeout, () -> stopRequested.get() || lockLost);
             log.info("server ready: " + r);
             if (r != ServerProcess.Ready.READY) { serverFailedToStart(r); return; }
-            whitelistIfNeeded();
+            playersIfNeeded();
             launchClient();
         }
-        hostLoop();
-        if (lockLost) { handleLostWhileHosting(); return; }
+        while (true) {
+            hostLoop();
+            if (lockLost) { handleLostWhileHosting(); return; }
+            if (!restartRequested.getAndSet(false) || stopRequested.get()) break;
+            if (!restart()) break;   // the server couldn't run again: save the session as it is
+            if (lockLost) { handleLostWhileHosting(); return; }
+        }
         stopAndPublish();
     }
 
@@ -519,17 +575,14 @@ public final class PlayController implements Runnable {
         ui.status("Preparing…", "Copying mods and settings.");
         Files.createDirectories(serverDir);
         Path packMods = cfg.packModsDir();
-        if (modsToApply != null) {
-            try {
-                mods.applyTo(modsToApply.changes, modsToApply.autoRemoved, packMods);
-                log.info("server mod changes applied: " + modsToApply.lines);
-            } catch (ServerMods.ChangedMeanwhileException e) {
-                log.warn("server mods folder changed after the check: " + e.getMessage());
-                releaseUnchanged();
-                throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
-                        "Your Server mods folder changed (" + e.getMessage() + ") while Play was starting. "
-                                + "Press Play again to see the new changes.");
-            }
+        try {
+            applyFolderChanges(modsToApply, settingsToApply, null);
+        } catch (SyncedFolder.ChangedMeanwhileException e) {
+            log.warn("a folder changed after the check: " + e.getMessage());
+            releaseUnchanged();
+            throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
+                    "Your Server mods or Server settings folder changed (" + e.getMessage() + ") while Play was starting. "
+                            + "Press Play again to see the new changes.");
         }
         ModMirror.mirrorExact(packMods, serverDir.resolve("mods"), pack.serverExclude());
 
@@ -555,15 +608,41 @@ public final class PlayController implements Runnable {
         }
         ServerFiles.writeEula(serverDir);
 
-        if (!cfg.serverCommandOverride.isEmpty()) return cfg.serverCommandOverride;
-        if (!Files.isRegularFile(serverDir.resolve("fabric-server-launch.jar"))) {
+        if (cfg.serverCommandOverride.isEmpty() && !Files.isRegularFile(serverDir.resolve("fabric-server-launch.jar"))) {
             releaseUnchanged();
             throw new Finish(Ui.Tone.BAD, "The world is missing its server launcher",
                     "server/fabric-server-launch.jar is not in the world repo. Re-run init-world or add it. "
                             + "The world was released, unchanged.");
         }
+        return command();
+    }
+
+    private List<String> command() {
+        if (!cfg.serverCommandOverride.isEmpty()) return cfg.serverCommandOverride;
         return List.of(Os.currentJava(), "-Xmx" + cfg.serverXmx, "-Dstdout.encoding=UTF-8",
                 "-jar", "fabric-server-launch.jar", "nogui");
+    }
+
+    /**
+     * Copy confirmed folder changes into the world copy (lock held). With {@code undo}, every file is remembered
+     * first so the changes can be taken back.
+     */
+    private void applyFolderChanges(ModPlan m, SettingsPlan st, FileUndo undo) throws IOException {
+        Path packMods = cfg.packModsDir();
+        if (m != null) {
+            if (undo != null) {
+                for (SyncedFolder.Change c : m.changes) undo.remember(mods.sharedPath(packMods, c.file()));
+                for (String n : m.autoRemoved) undo.remember(mods.sharedPath(packMods, n));
+            }
+            mods.applyTo(m.changes, m.autoRemoved, packMods);
+            log.info("server mod changes applied: " + m.lines);
+        }
+        if (st != null) {
+            if (undo != null)
+                for (SyncedFolder.Change c : st.changes) undo.remember(settings.sharedPath(cfg.serverDir(), c.file()));
+            settings.applyTo(st.changes, List.of(), cfg.serverDir());
+            log.info("server settings changes applied: " + st.lines);
+        }
     }
 
     // ------------------------------------------------------------------ server mods folder (DESIGN.md §3.1)
@@ -571,12 +650,15 @@ public final class PlayController implements Runnable {
     /**
      * Before reserving the world: sync the Server mods folder with the shared list just checked out and, if the
      * player changed it, check the changes and ask. Returns the plan to apply once the lock is ours, or null.
+     * For a {@code restart} (session running) nothing is synced: the changes not yet in the world copy are checked,
+     * and Cancel keeps hosting as before.
      */
-    private ModPlan planServerMods() throws Exception {
+    private ModPlan planServerMods(boolean restart) throws Exception {
         ModPlan plan;
         try {
-            List<ServerMods.Change> pending = mods.refresh(cfg.packModsDir());
-            if (pending.isEmpty()) return null;
+            List<ServerMods.Change> pending = restart ? mods.pendingAgainst(cfg.packModsDir(), true)
+                    : mods.refresh(cfg.packModsDir());
+            if (pending == null || pending.isEmpty()) return null;
             plan = ModPlan.build(cfg.packModsDir(), mods.folder(), pending, pack.mcVersion(), pack.fabricLoader(),
                     cfg.maxFileBytes);
         } catch (IOException e) {
@@ -587,34 +669,83 @@ public final class PlayController implements Runnable {
             ui.serverModsChanged();
         }
         log.info("server mod changes: " + plan.lines + " problems=" + plan.problems + " warnings=" + plan.warnings);
-        if (plan.hasProblems()) {
-            int c = ui.choose("Some server mods can't be added", plan.problemText(), List.of("Play without them", "Cancel"), 0);
-            if (c != 0) throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
-                    "Fix the files in your Server mods folder, then press Play again.");
-            return null;
-        }
-        int c = ui.choose("Server mod changes", plan.summary(), List.of("Apply and play", "Play without them", "Cancel"), 0);
-        if (c == 0) return plan;
-        if (c == 1) return null;
-        throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
-                "Your Server mods folder is as you left it. Press Play when you're ready.");
+        return ask(plan.hasProblems(), "Some server mods can't be added", plan.problemText(),
+                "Server mod changes", plan.summary(), restart, "Server mods") ? plan : null;
     }
 
-    /** Sync the Server mods folder with the world copy's shared list. Returns how many changes are still waiting. */
-    private int refreshServerMods() {
+    /** Like {@link #planServerMods}, for the Server settings folder (DESIGN.md §3.2). */
+    private SettingsPlan planServerSettings(boolean restart) throws Exception {
+        SettingsPlan plan;
         try {
-            return mods.refresh(cfg.packModsDir()).size();
+            List<SyncedFolder.Change> pending = restart ? settings.pendingAgainst(cfg.serverDir(), true)
+                    : settings.refresh(cfg.serverDir());
+            if (pending == null || pending.isEmpty()) return null;
+            plan = SettingsPlan.build(cfg.serverDir(), settings.folder(), pending, cfg.serverPort, cfg.maxFileBytes);
         } catch (IOException e) {
-            log.warn("could not sync the Server mods folder: " + e);
-            return 0;
+            log.warn("could not read the Server settings folder: " + e);
+            ui.banner("Couldn't read your Server settings folder (" + e.getMessage() + "), so settings changes were skipped this time.");
+            return null;
         } finally {
             ui.serverModsChanged();
         }
+        log.info("server settings changes: " + plan.lines + " problems=" + plan.problems + " warnings=" + plan.warnings);
+        return ask(plan.hasProblems(), "Some server settings can't be used", plan.problemText(),
+                "Server settings changes", plan.summary(), restart, "Server settings") ? plan : null;
     }
 
-    private static String waitingNote(int changes) {
-        return changes <= 0 ? "" : "\n\n" + changes + (changes == 1 ? " change" : " changes")
-                + " in your Server mods folder will be added the next time you host.";
+    /**
+     * The confirmation for a folder's changes. Returns true to apply them, false to go on without them; Cancel ends
+     * Play with nothing changed, or (restart) keeps hosting as before.
+     */
+    private boolean ask(boolean problems, String problemTitle, String problemText, String title, String summary,
+                        boolean restart, String folderName) {
+        String without = restart ? "Restart without them" : "Play without them";
+        if (problems) {
+            int c = ui.choose(problemTitle, problemText, List.of(without, "Cancel"), 0);
+            if (c == 0) return false;
+        } else {
+            int c = ui.choose(title, summary, List.of(restart ? "Apply and restart" : "Apply and play", without, "Cancel"), 0);
+            if (c == 0) return true;
+            if (c == 1) return false;
+        }
+        if (restart) throw new RestartCancelled();
+        throw new Finish(Ui.Tone.NEUTRAL, "Nothing was changed",
+                "Your " + folderName + " folder is as you left it. Press Play when you're ready.");
+    }
+
+    /**
+     * Sync both folders with the world copy (outside a session only: the snapshots must never move mid-session).
+     * Returns how many changes are still waiting in each.
+     */
+    private int[] refreshFolders() {
+        int[] waiting = new int[2];
+        try {
+            waiting[0] = mods.refresh(cfg.packModsDir()).size();
+        } catch (IOException e) {
+            log.warn("could not sync the Server mods folder: " + e);
+        }
+        try {
+            waiting[1] = settings.refresh(cfg.serverDir()).size();
+        } catch (IOException e) {
+            log.warn("could not sync the Server settings folder: " + e);
+        }
+        ui.serverModsChanged();
+        return waiting;
+    }
+
+    private static String waitingNote(int[] waiting) {
+        List<String> parts = new ArrayList<>();
+        if (waiting[0] > 0) parts.add(waiting[0] + (waiting[0] == 1 ? " change" : " changes") + " in your Server mods folder");
+        if (waiting[1] > 0) parts.add(waiting[1] + (waiting[1] == 1 ? " change" : " changes") + " in your Server settings folder");
+        return parts.isEmpty() ? "" : "\n\n" + String.join(" and ", parts) + " will be used the next time you host.";
+    }
+
+    /** What this session was changing, for "the server didn't start" messages. */
+    private static String changesNote(ModPlan m, SettingsPlan st) {
+        List<String> lines = new ArrayList<>();
+        if (m != null) lines.addAll(m.lines);
+        if (st != null) lines.addAll(st.lines);
+        return String.join("; ", lines);
     }
 
     private void serverFailedToStart(ServerProcess.Ready r) throws Exception {
@@ -635,23 +766,32 @@ public final class PlayController implements Runnable {
             case TIMEOUT -> "It took too long to start.";
             default -> "It stopped while starting (often a mod problem).";
         };
-        String modsNote = modsToApply == null ? "" : "\n\nThis session was changing the server mods ("
-                + String.join("; ", modsToApply.lines) + "), which is the likely cause. Those changes are still in your "
-                + "Server mods folder: undo or fix the one causing trouble there, then press Play again.";
+        String modsNote = modsToApply == null && settingsToApply == null ? "" : "\n\nThis session was changing the server ("
+                + changesNote(modsToApply, settingsToApply) + "), which is the likely cause. Those changes are still in your "
+                + "Server mods / Server settings folders: undo or fix the one causing trouble there, then press Play again.";
         throw new Finish(Ui.Tone.BAD, "The server didn't start",
                 why + " The world was released, unchanged." + modsNote + "\n\nLast lines:\n" + last);
     }
 
-    /** Add every player listed in pack.properties who isn't on the whitelist yet (e.g. a friend added later). */
-    private void whitelistIfNeeded() {
-        java.util.Set<String> have = ServerFiles.whitelistedNames(cfg.serverDir());
+    /**
+     * Every player listed in pack.properties is whitelisted and an operator (D-026), e.g. a friend added later.
+     * Runs each time the server is ready, so a "deop" lasts only until the next start.
+     */
+    private void playersIfNeeded() {
+        Set<String> white = ServerFiles.whitelistedNames(cfg.serverDir());
+        Set<String> ops = ServerFiles.operatorNames(cfg.serverDir());
         for (String name : pack.players()) {
-            if (have.contains(name.toLowerCase(java.util.Locale.ROOT))) continue;
-            try {
-                log.info("whitelist add " + name + ": " + server.rcon("whitelist add " + name).strip());
-            } catch (IOException e) {
-                log.warn("whitelist add " + name + " failed: " + e.getMessage());
-            }
+            String key = name.toLowerCase(Locale.ROOT);
+            if (!white.contains(key)) rconLogged("whitelist add " + name);
+            if (!ops.contains(key)) rconLogged("op " + name);
+        }
+    }
+
+    private void rconLogged(String cmd) {
+        try {
+            log.info(cmd + ": " + ServerLog.plainText(server.rcon(cmd)).strip());
+        } catch (IOException e) {
+            log.warn(cmd + " failed: " + e.getMessage());
         }
     }
 
@@ -673,7 +813,10 @@ public final class PlayController implements Runnable {
 
     private void hostLoop() {
         stage = Stage.HOSTING;
-        ui.status("Hosting", "Have fun! The server stops and saves by itself when everyone has left.");
+        String note = hostingNote;
+        hostingNote = "";
+        ui.status("Hosting", (note.isBlank() ? "" : note + "\n\n")
+                + "Have fun! The server stops and saves by itself when everyone has left.");
         long readyMono = clock.monoNanos();
         long lastNonEmpty = -1;
         boolean everJoined = false;
@@ -684,6 +827,7 @@ public final class PlayController implements Runnable {
             if (lockLost) return;
             if (!server.alive()) { log.warn("server process exited on its own"); return; }
             if (stopRequested.get()) { log.info("stop requested by player"); return; }
+            if (restartRequested.get()) { log.info("restart requested by player"); return; }
             long now = clock.monoNanos();
             if (openMinecraft.getAndSet(false)) launchClient();
             if (keepRunning.getAndSet(false)) {   // restart whichever countdown is running
@@ -721,6 +865,104 @@ public final class PlayController implements Runnable {
         }
     }
 
+    // ------------------------------------------------------------------ restart (DESIGN.md §5.2 step 6)
+
+    /**
+     * Restart the server while the world stays reserved. Waiting changes in the Server mods and Server settings
+     * folders are checked and asked about first (the server still runs, so Cancel changes nothing). Then the server
+     * stops (the world is saved to disk), the changes are applied and it starts again. If it doesn't start with the
+     * changes, they're undone and it starts as before; they stay waiting in the folders.
+     * Returns false if the server can't run again: the caller then saves and uploads the session as it is.
+     */
+    private boolean restart() throws Exception {
+        stage = Stage.RESTARTING;
+        restartRequested.set(false);   // a second press while restarting doesn't restart twice
+        ui.hosting(null);
+        ui.status("Restarting the server…", "Checking your Server mods and Server settings folders.");
+        ModPlan m;
+        SettingsPlan st;
+        try {
+            m = planServerMods(true);
+            st = planServerSettings(true);
+        } catch (RestartCancelled c) {
+            log.info("restart cancelled");
+            hostingNote = "Restart cancelled: the server kept running.";
+            return true;
+        }
+        ui.status("Restarting the server…", "Saving the world and stopping the server. Everyone playing is disconnected for a minute.");
+        ServerProcess.StopResult sr = server.stop(cfg.killAfterSaved, Duration.ofMinutes(10));
+        log.info("restart: server stop: " + sr);
+        closeServer();
+        if (lockLost) return false;
+        if (sr != ServerProcess.StopResult.CLEAN && sr != ServerProcess.StopResult.KILLED_AFTER_SAVE) {
+            ui.banner("The server didn't stop cleanly, so it wasn't started again. This session is being saved now.");
+            return false;
+        }
+
+        FileUndo undo = new FileUndo(cfg.stateDir.resolve("tmp").resolve("restart-undo"));
+        boolean applied = false;
+        try {
+            applyFolderChanges(m, st, undo);
+            applied = m != null || st != null;
+        } catch (SyncedFolder.ChangedMeanwhileException e) {
+            log.warn("a folder changed after the check: " + e.getMessage());
+            undo.restore();
+            ui.banner("Your Server mods or Server settings folder changed during the restart, so its changes weren't used this time.");
+        }
+        try {
+            ServerProcess.Ready r = startAgain(applied ? "Starting the server with your changes…" : "Starting the server again…");
+            if (r == ServerProcess.Ready.READY) {
+                playersIfNeeded();
+                hostingNote = applied ? "Restarted with your changes: " + changesNote(m, st) + "." : "The server was restarted.";
+                return true;
+            }
+            if (applied) undo.restore();   // kept only if the server starts with them
+            if (r == ServerProcess.Ready.CANCELLED) return false;
+            if (applied) {
+                log.warn("restart: the server didn't start with the changes (" + r + "); starting it as before");
+                ServerProcess.Ready r2 = startAgain("Starting the server as it was before…");
+                if (r2 == ServerProcess.Ready.READY) {
+                    playersIfNeeded();
+                    hostingNote = "⚠ The server didn't start with your changes (" + changesNote(m, st) + "), so they were "
+                            + "undone and it runs as before. They're still in your Server mods / Server settings folders: "
+                            + "undo or fix the one causing trouble, then restart again.";
+                    return true;
+                }
+                if (r2 == ServerProcess.Ready.CANCELLED) return false;
+            }
+            log.warn("restart: the server didn't start again");
+            ui.banner("The server didn't start again after the restart, so this session is being saved as it was when "
+                    + "you restarted. See the server console for what went wrong.");
+            return false;
+        } finally {
+            undo.discard();
+            ui.serverModsChanged();
+        }
+    }
+
+    /** Start the server again during a session (same RCON port and password). Stops it again if it isn't ready. */
+    private ServerProcess.Ready startAgain(String headline) throws Exception {
+        Path serverDir = cfg.serverDir();
+        ModMirror.mirrorExact(cfg.packModsDir(), serverDir.resolve("mods"), pack.serverExclude());
+        ServerFiles.writeServerProperties(serverDir, cfg.serverPort, rconPort, rconPassword);
+        ui.status(headline, "This usually takes under a minute. Everyone can join again once it's up.");
+        server = ServerProcess.start(spec(serverCommand), log, ui::serverLine);
+        lock.recordServer(server.pid(), rconPort, rconPassword);
+        sleepBlocker = SleepBlocker.start(server.pid(), log);
+        ServerProcess.Ready r = server.awaitReady(cfg.readyTimeout, () -> stopRequested.get() || lockLost);
+        log.info("restart: server ready: " + r);
+        if (r != ServerProcess.Ready.READY) {
+            if (server.alive()) server.stop(Duration.ofSeconds(5), Duration.ofMinutes(2));
+            closeServer();
+        }
+        return r;
+    }
+
+    private void closeServer() {
+        if (sleepBlocker != null) { sleepBlocker.close(); sleepBlocker = null; }
+        if (server != null) server.close();
+    }
+
     private void stopAndPublish() throws Exception {
         stage = Stage.STOPPING;
         ui.hosting(null);
@@ -749,7 +991,7 @@ public final class PlayController implements Runnable {
                                 + "add it to the world repo's .gitignore, then press Play again.");
         }
         publishWithRetries(discard);
-        int waiting = refreshServerMods();
+        int[] waiting = refreshFolders();
         throw new Finish(Ui.Tone.GOOD, "✅ Saved to GitHub — safe to leave",
                 "The world is uploaded and free for your friend. You can close this window and turn off the computer."
                         + waitingNote(waiting));
@@ -875,7 +1117,7 @@ public final class PlayController implements Runnable {
     private void join(String tip, LockInfo l) throws Exception {
         String who = l.holderName.isBlank() ? "your friend" : l.holderName;
         repo.resetHardClean(tip);
-        String note = waitingNote(refreshServerMods());   // the folder shows what the host's server runs
+        String note = waitingNote(refreshFolders());   // the folders show what the host's server runs
         Prism prism = prism();
         if (!prism.configured())
             throw new Finish(Ui.Tone.NEUTRAL, who + " is hosting right now",

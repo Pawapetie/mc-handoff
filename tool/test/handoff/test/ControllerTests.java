@@ -9,13 +9,16 @@ import handoff.lock.LockInfo;
 import handoff.lock.LockProtocol;
 import handoff.lock.PushOutcome;
 import handoff.mods.ServerMods;
+import handoff.settings.ServerSettings;
 import handoff.util.Clock;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -105,7 +108,7 @@ public final class ControllerTests {
         eq(Ui.Tone.NEUTRAL, ub.tone, "Bob is sent to Alice's server; events:\n" + ub.dump());
         contains(ub.headline, "Alice is hosting", "headline");
         contains(ub.detail, alice.cfg.joinAddressOverride, "join address shown");
-        contains(ub.detail, "1 change in your Server mods folder will be added the next time you host", "Bob's mod waits");
+        contains(ub.detail, "1 change in your Server mods folder will be used the next time you host", "Bob's mod waits");
         check(!ub.asked.contains("Server mod changes"), "a joiner is never asked about mods");
         eq(LockInfo.State.HOSTING, fx.remoteLock().state, "Bob did not touch the lock");
 
@@ -173,6 +176,132 @@ public final class ControllerTests {
         eq(Set.of("lib-1.0.jar", "gadgets-2.0.jar"), jarsIn(af), "Alice's folder follows");
         eq("gadgets-2.0.jar\nlib-1.0.jar\n", fx.remoteFile("server/world/data/mods.txt"), "her server ran exactly those");
         check(u4.serverModsChanged > 0, "the window was told to refresh its counter");
+    }
+
+    private static ServerSettings settingsOf(Fixture.Machine m) {
+        return new ServerSettings(m.cfg.serverSettingsDir(), m.cfg.serverSettingsSnapshot());
+    }
+
+    /** Edit the machine's Server settings folder's server.properties like a player would. */
+    private static void editSettings(Fixture.Machine m, String from, String to) throws IOException {
+        Path f = m.cfg.serverSettingsDir().resolve("server.properties");
+        String text = Files.readString(f, StandardCharsets.UTF_8);
+        check(text.contains(from), "server.properties has " + from + ":\n" + text);
+        Files.writeString(f, text.replace(from, to), StandardCharsets.UTF_8);
+    }
+
+    private static String lastLine(String text) {
+        List<String> l = text == null ? List.of() : text.lines().toList();
+        return l.isEmpty() ? "" : l.getLast();
+    }
+
+    /** Successful FakeServer starts recorded in the machine's world copy. */
+    private static long starts(Fixture.Machine m) {
+        try {
+            Path f = m.world("server/world/data/starts.txt");
+            return Files.exists(f) ? Files.readAllLines(f, StandardCharsets.UTF_8).size() : 0;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private static boolean hosting(PlayController c) {
+        return c.stage() == PlayController.Stage.HOSTING && !c.restartPending();
+    }
+
+    @Test public void serverSettingsFolderChangesReachTheWorldAndEveryHost() throws Exception {
+        Fixture fx = new Fixture("e2e-settings");
+        Fixture.Machine alice = fx.machine("Alice"), bob = fx.machine("Bob");
+        fx.initWorld(alice);
+        good(play(alice, new ScriptedUi()));   // fills Alice's folders
+        Path aSettings = alice.cfg.serverSettingsDir(), bSettings = bob.cfg.serverSettingsDir();
+        contains(Files.readString(aSettings.resolve("server.properties")), "view-distance=10", "the folder shows the shared settings");
+        contains(fx.remoteFile("server/world/data/starts.txt"), "level-name=world online-mode=true", "managed settings pinned");
+
+        editSettings(alice, "view-distance=10", "view-distance=12");
+        Files.createDirectories(aSettings.resolve("config"));
+        Files.writeString(aSettings.resolve("config/demo.toml"), "speed = 3\n", StandardCharsets.UTF_8);
+        ScriptedUi u2 = play(alice, new ScriptedUi());   // the dialog's default is "Apply and play"
+        good(u2);
+        String m2 = u2.message("Server settings changes");
+        contains(m2, "view-distance: 10 → 12", "the change is listed");
+        contains(m2, "Add: config/demo.toml", "the new mod config is listed");
+        contains(fx.remoteFile("server/server.base.properties"), "view-distance=12", "the shared settings changed");
+        eq("speed = 3\n", fx.remoteFile("server/config/demo.toml"), "the mod config is shared");
+        contains(lastLine(fx.remoteFile("server/world/data/starts.txt")), "view-distance=12", "the server ran with it");
+        eq(0, settingsOf(alice).pending().size(), "nothing left waiting on Alice's computer");
+
+        ScriptedUi u3 = play(bob, new ScriptedUi());
+        good(u3);
+        check(!u3.asked.contains("Server settings changes"), "Bob wasn't asked: " + u3.asked);
+        contains(Files.readString(bSettings.resolve("server.properties")), "view-distance=12", "Bob's folder follows");
+        eq("speed = 3\n", Files.readString(bSettings.resolve("config/demo.toml")), "including mod configs");
+
+        editSettings(bob, "online-mode=true", "online-mode=false");
+        String before = fx.remoteMain();
+        ScriptedUi u4 = play(bob, new ScriptedUi().answer("can't be used", "Cancel"));
+        eq(Ui.Tone.NEUTRAL, u4.tone, "cancelled; events:\n" + u4.dump());
+        contains(u4.message("can't be used"), "online-mode can't be turned off", "explained (D-018)");
+        eq(before, fx.remoteMain(), "nothing pushed: not even a lock");
+    }
+
+    @Test public void consoleSendsCommandsAndEveryListedPlayerIsAnOperator() throws Exception {
+        Fixture fx = new Fixture("e2e-console");
+        Fixture.Machine alice = fx.machine("Alice");
+        alice.cfg.firstJoinGrace = Duration.ofMinutes(5);
+        fx.initWorld(alice);
+        ScriptedUi ui = new ScriptedUi();
+        PlayController c = start(alice, ui);
+        eq("The server isn't running right now.", c.command("list"), "no console before the server runs");
+        waitFor(() -> hosting(c), Duration.ofSeconds(60), "hosting");
+
+        contains(c.command("/whitelist add Carol"), "Added Carol to the whitelist", "a command and the server's answer");
+        eq("Set the time to 1000", c.command("time set day"), "the leading / is optional");
+        eq("(done)", c.command("say hello"), "a command without an answer");
+        eq("Made Dave a server operator", c.command("op Dave"), "colour codes are removed");
+        contains(c.command("STOP"), "Stop & save now", "stop saves and uploads, like the button");
+        ui.await(FINISH);
+        good(ui);
+        eq("The server isn't running right now.", c.command("list"), "no console after the session");
+        String ops = fx.remoteFile("server/ops.json");
+        contains(ops, "\"Alice\"", "listed players are operators");
+        contains(ops, "\"Bob\"", "listed players are operators");
+        contains(fx.remoteFile("server/whitelist.json"), "Carol", "the console's change was saved with the world");
+    }
+
+    @Test public void restartAppliesWaitingChangesAndUndoesOnesThatStopTheServer() throws Exception {
+        Fixture fx = new Fixture("e2e-restart");
+        Fixture.Machine alice = fx.machine("Alice");
+        alice.cfg.firstJoinGrace = Duration.ofMinutes(5);
+        fx.initWorld(alice);
+        ScriptedUi ui = new ScriptedUi();
+        PlayController c = start(alice, ui);
+        waitFor(() -> hosting(c) && starts(alice) == 1, Duration.ofSeconds(60), "hosting");
+
+        editSettings(alice, "view-distance=10", "view-distance=14");   // the folder was filled before hosting
+        c.requestRestart();
+        waitFor(() -> hosting(c) && starts(alice) == 2, Duration.ofSeconds(60), "restarted with the new settings");
+        contains(ui.message("Server settings changes"), "view-distance: 10 → 14", "asked first");
+        contains(lastLine(Files.readString(alice.world("server/world/data/starts.txt"))), "view-distance=14", "in use");
+        eq(List.of(), settingsOf(alice).pendingAgainst(alice.cfg.serverDir(), true), "no longer waiting");
+
+        TestJars.fabric(alice.cfg.serverModsDir(), "crashes-server.jar", "boom", "1.0", "");
+        editSettings(alice, "view-distance=14", "view-distance=16");
+        c.requestRestart();
+        waitFor(() -> hosting(c) && starts(alice) == 3, Duration.ofSeconds(90), "running again after the bad changes");
+        String last = lastLine(Files.readString(alice.world("server/world/data/starts.txt")));
+        contains(last, "view-distance=14", "the changes that stopped the server were undone");
+        check(!last.contains("crashes-server"), "the bad mod was taken out again: " + last);
+        check(ui.asked.contains("Server mod changes"), "asked about the mod: " + ui.asked);
+
+        c.requestStop();
+        ui.await(FINISH);
+        good(ui);
+        contains(fx.remoteFile("server/server.base.properties"), "view-distance=14", "the working change was saved");
+        check(!fx.remoteHas("pack/mods/crashes-server.jar"), "the bad mod never reached the world");
+        eq(3L, lines(fx.remoteFile("server/world/data/starts.txt")), "one session, three starts");
+        eq(1, mods(alice).pending().size(), "the bad mod still waits in the folder");
+        eq(1, settingsOf(alice).pending().size(), "so does the undone setting");
     }
 
     @Test public void aNewModThatStopsTheServerIsNeverSaved() throws Exception {

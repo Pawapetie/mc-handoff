@@ -145,3 +145,25 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 - **Choice (the user, 2026-12-12):** the window waits on a start screen with **Play** and **Server mods**, plus a line with the number of mod changes waiting. That costs one extra click per Play. Each press runs a fresh controller, so after a run the window offers **Play again** as well as **Close**. Dropped `.jar` files are copied (never moved) into the Server mods folder; other files are skipped.
 - **Consequence:** an unfinished session (not uploaded, or a power cut) is no longer resumed as soon as Play opens; the start screen says so, and pressing Play resumes it.
 
+
+**D-025 (2026-12-12): The host's Play window has a server console: the live server log plus a command box that sends commands over RCON. `stop` typed there means "Stop & save now".**
+- **Context:** the user: "there is no console or config file in which I can interact with the server at all, which is extremely crucial."
+- **Choice (the user picked "host window + op"):**
+  - The console is a panel in the Play window of the computer that hosts. The server's output already goes to a log file the tool tails, so it's shown there; commands use the RCON connection the tool already holds.
+  - Commands work only while hosting. A leading `/` is optional, replies are shown without colour codes, and each command is written to the tool log.
+  - `stop` is intercepted and runs the normal stop and publish, so the world is never left saved but not uploaded.
+- **Not done:** a console in the joiner's window. RCON isn't encrypted, and the friend's Tailscale grant only reaches `tcp:25565`; players on another computer use in-game commands instead (D-026).
+
+**D-026 (2026-12-12): Every name on the world's player list is a server operator, applied each time the server starts.**
+- **Context:** the user often hosts on the laptop and plays on the desktop, so the host's console isn't where they sit.
+- **Choice (the user picked "everyone on the list"):** after `whitelist add`, the host runs RCON `op` for each listed name missing from `ops.json`. `ops.json` is already tracked, so it's shared with the world.
+- **Consequence:** a `deop` lasts only until the next start. Taking operator rights away for good would need a separate setting; build it when wanted.
+
+**D-027 (2026-12-12): Server settings are changed in a "Server settings" folder (`server.properties` + the mods' `config/`), applied like server mods, with a **Restart server** button that applies waiting changes mid-session.**
+- **Context:** the same request as D-025; settings (`server.base.properties`) could only be changed by editing the world copy while hosting.
+- **Choice (the user picked "Settings folder" with restart):**
+  - `~/MinecraftHandoff/server-settings/` mirrors `server/server.base.properties` (shown as `server.properties`) and `server/config/**`, with the same three-way sync as server mods (generalised into `SyncedFolder`), the same confirmation, and the same rule: changes are kept only if the server starts with them, and reach GitHub with the session's publish.
+  - **Restart server** checks both folders, asks, stops the server, applies, and starts again under the same lock. A start that fails is undone (the touched files are copied first) and the server starts as before.
+  - **Snapshots never move mid-session.** "Waiting" during a session is computed against the world copy without writing (`pendingAgainst`), so a lost or discarded session leaves its changes pending in the folders rather than silently dropping them.
+  - The tool's **managed settings** can't be changed there (online-mode per D-018, whitelist, port, RCON), and `level-name` joins them: only `server/world/` is saved, so another name would play a world that is never uploaded. Values Minecraft can't read are refused for the keys we know; unknown keys pass.
+- **Why a folder, not a form:** it covers every setting and every mod's config without the tool knowing them, and matches the drag-and-drop folder the user chose for mods (D-023).

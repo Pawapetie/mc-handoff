@@ -4,6 +4,8 @@ import handoff.app.PlayController;
 import handoff.app.Ui;
 import handoff.core.Config;
 import handoff.mods.ServerMods;
+import handoff.settings.ServerSettings;
+import handoff.sync.SyncedFolder;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -15,6 +17,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.TransferHandler;
 import javax.swing.UIManager;
@@ -26,11 +29,14 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,8 +45,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
- * The small Play window (Swing). It opens on a start screen (Play, Server mods); Play runs a fresh
- * {@link PlayController}. All Ui methods are safe to call from any thread.
+ * The small Play window (Swing). It opens on a start screen (Play, Server mods, Server settings); Play runs a fresh
+ * {@link PlayController}. While hosting it shows the server console (DESIGN.md §5.2 step 6) and offers a restart.
+ * All Ui methods are safe to call from any thread.
  */
 public final class PlayWindow implements Ui {
     private static final Color GOOD = new Color(0x1E7B34);
@@ -59,6 +66,8 @@ public final class PlayWindow implements Ui {
     private final JPanel hostingPanel = new JPanel();
     private final JButton playBtn = new JButton("Play");
     private final JButton modsBtn = new JButton("Server mods");
+    private final JButton settingsBtn = new JButton("Server settings");
+    private final JButton restartBtn = new JButton("Restart server");
     private final JButton stopBtn = new JButton("Stop & save now");
     private final JButton keepBtn = new JButton("Keep running");
     private final JButton openBtn = new JButton("Open Minecraft");
@@ -67,14 +76,27 @@ public final class PlayWindow implements Ui {
     private final JButton detailsBtn = new JButton("Details ▸");
     private final JTextArea logArea = new JTextArea();
     private final JScrollPane logScroll = new JScrollPane(logArea);
+    private final JPanel consolePanel = new JPanel(new BorderLayout(0, 4));
+    private final JTextArea consoleArea = new JTextArea();
+    private final JTextField consoleInput = new JTextField();
+    private final JButton sendBtn = new JButton("Send");
+    private final List<String> history = new ArrayList<>();
+    private int historyPos;
     private final AtomicBoolean finished = new AtomicBoolean();
     private final AtomicBoolean closeWhenFinished = new AtomicBoolean();
 
     private final Config cfg;
     private final ServerMods mods;
+    private final ServerSettings settings;
     /** Folder work (hashing, copying) runs here, never on the Swing thread. */
     private final ExecutorService background = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "server-mods");
+        Thread t = new Thread(r, "server-folders");
+        t.setDaemon(true);
+        return t;
+    });
+    /** Console commands wait for the server's answer here. */
+    private final ExecutorService consoleExec = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "server-console");
         t.setDaemon(true);
         return t;
     });
@@ -86,6 +108,7 @@ public final class PlayWindow implements Ui {
     public PlayWindow(Config cfg) {
         this.cfg = cfg;
         this.mods = new ServerMods(cfg.serverModsDir(), cfg.serverModsSnapshot());
+        this.settings = new ServerSettings(cfg.serverSettingsDir(), cfg.serverSettingsSnapshot());
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) { }
         onEdt(this::build);
         updateModsInfo();
@@ -127,23 +150,29 @@ public final class PlayWindow implements Ui {
 
         JPanel center = new JPanel(new BorderLayout(0, 8));
         center.add(hostingPanel, BorderLayout.NORTH);
+        buildConsole();
+        center.add(consolePanel, BorderLayout.CENTER);
         logArea.setEditable(false);
         logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        logScroll.setPreferredSize(new Dimension(560, 180));
+        logScroll.setPreferredSize(new Dimension(720, 140));
         logScroll.setVisible(false);
-        center.add(logScroll, BorderLayout.CENTER);
+        center.add(logScroll, BorderLayout.SOUTH);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         buttons.add(detailsBtn);
         buttons.add(modsBtn);
+        buttons.add(settingsBtn);
         buttons.add(openBtn);
         buttons.add(keepBtn);
+        buttons.add(restartBtn);
         buttons.add(leaveBtn);
         buttons.add(stopBtn);
         buttons.add(playBtn);
         buttons.add(closeBtn);
-        for (JButton b : List.of(openBtn, keepBtn, leaveBtn, stopBtn, closeBtn)) b.setVisible(false);
+        for (JButton b : List.of(openBtn, keepBtn, restartBtn, leaveBtn, stopBtn, closeBtn)) b.setVisible(false);
         modsBtn.setToolTipText("Open the folder with the server's mods. You can also drop .jar files onto this window.");
+        settingsBtn.setToolTipText("Open the folder with the server's settings: server.properties and the mods' config files.");
+        restartBtn.setToolTipText("Restart the server, using the changes waiting in your Server mods and Server settings folders.");
 
         detailsBtn.addActionListener(e -> {
             boolean show = !logScroll.isVisible();
@@ -153,6 +182,8 @@ public final class PlayWindow implements Ui {
         });
         playBtn.addActionListener(e -> startPlay());
         modsBtn.addActionListener(e -> openModsFolder());
+        settingsBtn.addActionListener(e -> openSettingsFolder());
+        restartBtn.addActionListener(e -> confirmRestart());
         stopBtn.addActionListener(e -> {
             PlayController c = controller;
             if (c != null) c.requestStop();
@@ -164,9 +195,9 @@ public final class PlayWindow implements Ui {
         leaveBtn.addActionListener(e -> { PlayController c = controller; if (c != null) c.leaveAnyway(); });
         closeBtn.addActionListener(e -> System.exit(0));
 
-        TransferHandler drop = new JarDrop();
-        frame.setTransferHandler(drop);
-        logArea.setTransferHandler(drop);
+        frame.setTransferHandler(new JarDrop(null));
+        logArea.setTransferHandler(new JarDrop(logArea.getTransferHandler()));          // keeps copy working
+        consoleArea.setTransferHandler(new JarDrop(consoleArea.getTransferHandler()));
 
         root.add(top, BorderLayout.NORTH);
         root.add(center, BorderLayout.CENTER);
@@ -179,7 +210,7 @@ public final class PlayWindow implements Ui {
             @Override public void windowActivated(WindowEvent e) { updateModsInfo(); }   // e.g. back from the folder
         });
         showStartScreen();
-        frame.setMinimumSize(new Dimension(560, 260));
+        frame.setMinimumSize(new Dimension(600, 260));
         frame.pack();
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
@@ -189,7 +220,9 @@ public final class PlayWindow implements Ui {
     private void showStartScreen() {
         headline.setText("Ready to play");
         String text = "Press Play to start. You host the world, or join your friend if they're already playing."
-                + "\n\nTo add, update or remove server mods first, open Server mods (or drop .jar files onto this window).";
+                + "\n\nTo change the server's mods or settings first, open Server mods or Server settings "
+                + "(you can also drop .jar mod files onto this window). While you host, the server console lets you "
+                + "type commands.";
         if (Files.exists(cfg.journalFile()))
             text += "\n\nYour last session isn't finished yet (not uploaded, or interrupted). Press Play to finish it.";
         detail.setText(wrap(text));
@@ -209,6 +242,9 @@ public final class PlayWindow implements Ui {
         finished.set(false);
         closeWhenFinished.set(false);
         modsNote = "";
+        consoleArea.setText("");
+        consolePanel.setVisible(false);
+        setConsoleEnabled(false);
         playBtn.setVisible(false);
         closeBtn.setVisible(false);
         stopBtn.setEnabled(true);
@@ -227,7 +263,7 @@ public final class PlayWindow implements Ui {
         if (finished.get() || c == null) { System.exit(0); return; }
         switch (c.stage()) {
             case STARTING, DECIDING, WAITING, DONE -> { c.cancel(); System.exit(0); }
-            case ACQUIRING, PREPARING, HOSTING -> {
+            case ACQUIRING, PREPARING, HOSTING, RESTARTING -> {
                 int r = JOptionPane.showOptionDialog(frame,
                         wrap("Stop the server and save the world now? The window closes by itself when it's safe."),
                         "Stop and save?", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
@@ -243,7 +279,88 @@ public final class PlayWindow implements Ui {
         }
     }
 
-    // ------------------------------------------------------------------ server mods folder
+    // ------------------------------------------------------------------ server console
+
+    private void buildConsole() {
+        consoleArea.setEditable(false);
+        consoleArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        consoleArea.setLineWrap(true);
+        JScrollPane scroll = new JScrollPane(consoleArea);
+        scroll.setPreferredSize(new Dimension(720, 260));
+        JPanel input = new JPanel(new BorderLayout(6, 0));
+        JLabel prompt = new JLabel("Command:");
+        input.add(prompt, BorderLayout.WEST);
+        input.add(consoleInput, BorderLayout.CENTER);
+        input.add(sendBtn, BorderLayout.EAST);
+        JLabel hint = new JLabel("e.g.  time set day · weather clear · gamerule keepInventory true · list"
+                + "      (stop = Stop & save now)");
+        hint.setForeground(MUTED);
+        hint.setFont(hint.getFont().deriveFont(11f));
+        JPanel bottom = new JPanel(new BorderLayout(0, 2));
+        bottom.add(input, BorderLayout.NORTH);
+        bottom.add(hint, BorderLayout.SOUTH);
+        consolePanel.setBorder(BorderFactory.createTitledBorder("Server console"));
+        consolePanel.add(scroll, BorderLayout.CENTER);
+        consolePanel.add(bottom, BorderLayout.SOUTH);
+        consolePanel.setVisible(false);
+        setConsoleEnabled(false);
+        consoleInput.addActionListener(e -> sendCommand());
+        sendBtn.addActionListener(e -> sendCommand());
+        consoleInput.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent e) {
+                if (history.isEmpty()) return;
+                if (e.getKeyCode() == KeyEvent.VK_UP) historyPos = Math.max(0, historyPos - 1);
+                else if (e.getKeyCode() == KeyEvent.VK_DOWN) historyPos = Math.min(history.size(), historyPos + 1);
+                else return;
+                consoleInput.setText(historyPos < history.size() ? history.get(historyPos) : "");
+                e.consume();
+            }
+        });
+    }
+
+    private void setConsoleEnabled(boolean on) {
+        consoleInput.setEnabled(on);
+        sendBtn.setEnabled(on);
+    }
+
+    private void sendCommand() {
+        String text = consoleInput.getText();
+        PlayController c = controller;
+        if (text.isBlank() || c == null) return;
+        consoleInput.setText("");
+        if (history.isEmpty() || !history.getLast().equals(text)) history.add(text);
+        historyPos = history.size();
+        appendConsole("> " + text.strip());
+        consoleExec.execute(() -> {
+            String reply = c.command(text);
+            if (!reply.isEmpty()) onEdt(() -> appendConsole(reply));
+        });
+    }
+
+    private void appendConsole(String text) {
+        consoleArea.append(text + "\n");
+        if (consoleArea.getLineCount() > 3000) {
+            try { consoleArea.replaceRange("", 0, consoleArea.getLineEndOffset(500)); } catch (Exception ignored) { }
+        }
+        consoleArea.setCaretPosition(consoleArea.getDocument().getLength());
+    }
+
+    private void confirmRestart() {
+        PlayController c = controller;
+        if (c == null) return;
+        int r = JOptionPane.showOptionDialog(frame,
+                wrap("Restart the server? Everyone playing is disconnected for about a minute and can join again "
+                        + "afterwards. The world stays reserved for you.\n\nChanges waiting in your Server mods and "
+                        + "Server settings folders are checked first, and you're asked before they're used."),
+                "Restart the server?", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null,
+                new Object[]{"Restart", "Cancel"}, "Restart");
+        if (r != 0) return;
+        c.requestRestart();
+        restartBtn.setEnabled(false);
+        setConsoleEnabled(false);
+    }
+
+    // ------------------------------------------------------------------ server mods and settings folders
 
     private void openModsFolder() {
         background.execute(() -> {
@@ -261,10 +378,28 @@ public final class PlayWindow implements Ui {
         });
     }
 
+    private void openSettingsFolder() {
+        background.execute(() -> {
+            Path folder = settings.folder();
+            try {
+                settings.ensureFolder(canSeed(cfg.serverDir()) ? cfg.serverDir() : null);
+                if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
+                    Desktop.getDesktop().open(folder.toFile());
+                else
+                    info("Server settings", "Your Server settings folder is:\n" + folder);
+            } catch (Exception e) {
+                info("Server settings", "Couldn't open the Server settings folder (" + e.getMessage() + "). It is:\n" + folder);
+            }
+            refreshModsInfoNow();
+        });
+    }
+
     /** Fill a missing folder from this computer's copy of the world, but only while no session is running or unfinished. */
-    private boolean canSeed() {
+    private boolean canSeed() { return canSeed(cfg.packModsDir()); }
+
+    private boolean canSeed(Path from) {
         Thread t = runner;
-        return (t == null || !t.isAlive()) && !Files.exists(cfg.journalFile()) && Files.isDirectory(cfg.packModsDir());
+        return (t == null || !t.isAlive()) && !Files.exists(cfg.journalFile()) && Files.isDirectory(from);
     }
 
     private void importDropped(List<Path> files) {
@@ -285,25 +420,59 @@ public final class PlayWindow implements Ui {
     private void updateModsInfo() { background.execute(this::refreshModsInfoNow); }
 
     private void refreshModsInfoNow() {
-        String text;
+        int waiting = 0;
+        String modsText, settingsText;
         try {
-            List<ServerMods.Change> pending = mods.pending();
+            List<SyncedFolder.Change> pending = mods.pendingAgainst(cfg.packModsDir(), false);
             int n = mods.jarCount();
-            if (!Files.isDirectory(mods.folder())) text = "Server mods: press Server mods to see them.";
-            else if (pending == null) text = "Server mods: " + n + " in your folder.";
-            else text = "Server mods: " + n + (pending.isEmpty() ? "."
-                    : ". " + pending.size() + (pending.size() == 1 ? " change is" : " changes are")
-                    + " waiting to be added the next time you host.");
+            if (pending == null) modsText = "Server mods: press Server mods to see them.";
+            else {
+                modsText = "Server mods: " + n + waitingText(pending.size());
+                waiting += pending.size();
+            }
         } catch (Exception e) {
-            text = "Server mods: couldn't read the folder (" + e.getMessage() + ").";
+            modsText = "Server mods: couldn't read the folder (" + e.getMessage() + ").";
         }
+        try {
+            List<SyncedFolder.Change> pending = settings.pendingAgainst(cfg.serverDir(), false);
+            if (pending == null) settingsText = "Server settings: press Server settings to see them.";
+            else {
+                settingsText = "Server settings:" + (pending.isEmpty() ? " no changes waiting." : waitingText(pending.size()).substring(1));
+                waiting += pending.size();
+            }
+        } catch (Exception e) {
+            settingsText = "Server settings: couldn't read the folder (" + e.getMessage() + ").";
+        }
+        String text = modsText + "  " + settingsText + (waiting == 0 ? ""
+                : "\nChanges are used the next time you host, or when you press Restart server while hosting.");
         String note = modsNote;
         String full = note.isBlank() ? text : text + "\n" + note;
         onEdt(() -> { modsInfo.setText(wrap(full)); frame.pack(); });
     }
 
-    /** Accepts .jar files dropped anywhere on the window and copies them into the Server mods folder. */
+    private static String waitingText(int n) {
+        return n == 0 ? "." : ", " + n + (n == 1 ? " change" : " changes") + " waiting.";
+    }
+
+    /**
+     * Accepts .jar files dropped anywhere on the window and copies them into the Server mods folder. On a text area,
+     * everything else (copying text out of it) goes to the area's own handler.
+     */
     private final class JarDrop extends TransferHandler {
+        private final TransferHandler text;
+
+        JarDrop(TransferHandler text) { this.text = text; }
+
+        @Override public int getSourceActions(javax.swing.JComponent c) { return text == null ? NONE : text.getSourceActions(c); }
+
+        @Override public void exportToClipboard(javax.swing.JComponent c, java.awt.datatransfer.Clipboard clip, int action) {
+            if (text != null) text.exportToClipboard(c, clip, action);
+        }
+
+        @Override public void exportAsDrag(javax.swing.JComponent c, java.awt.event.InputEvent e, int action) {
+            if (text != null) text.exportAsDrag(c, e, action);
+        }
+
         @Override public boolean canImport(TransferSupport s) {
             if (!s.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) return false;
             if (s.isDrop()) {
@@ -379,6 +548,12 @@ public final class PlayWindow implements Ui {
             hostingPanel.setVisible(on);
             stopBtn.setVisible(on);
             openBtn.setVisible(on);
+            restartBtn.setVisible(on);
+            PlayController c = controller;
+            boolean live = on && c != null && c.stage() == PlayController.Stage.HOSTING && !c.restartPending();
+            restartBtn.setEnabled(live);
+            setConsoleEnabled(live);
+            if (on) consolePanel.setVisible(true);
             if (on) {
                 players.setText("Playing now: " + (v.players().isEmpty() ? "nobody" : String.join(", ", v.players())));
                 address.setText(v.joinAddress().isBlank()
@@ -409,7 +584,9 @@ public final class PlayWindow implements Ui {
             });
             detail.setText(wrap(d));
             hostingPanel.setVisible(false);
-            for (JButton b : List.of(openBtn, keepBtn, leaveBtn, stopBtn)) b.setVisible(false);
+            for (JButton b : List.of(openBtn, keepBtn, restartBtn, leaveBtn, stopBtn)) b.setVisible(false);
+            restartBtn.setEnabled(true);
+            setConsoleEnabled(false);
             playBtn.setText("Play again");
             playBtn.setVisible(true);
             closeBtn.setVisible(true);
@@ -433,6 +610,13 @@ public final class PlayWindow implements Ui {
     }
 
     @Override public void serverModsChanged() { updateModsInfo(); }
+
+    @Override public void serverLine(String line) {
+        onEdt(() -> {
+            if (!consolePanel.isVisible()) { consolePanel.setVisible(true); frame.pack(); }
+            appendConsole(line);
+        });
+    }
 
     // ------------------------------------------------------------------ helpers
 

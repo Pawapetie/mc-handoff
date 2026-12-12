@@ -185,7 +185,7 @@ public final class ModPlan {
     public String problemText() {
         StringBuilder sb = new StringBuilder("Some files in your Server mods folder can't go on the server:\n\n");
         for (String p : problems) sb.append("• ").append(p).append('\n');
-        sb.append("\nNothing has been changed. Fix the Server mods folder and press Play again, or play now with the "
+        sb.append("\nNothing has been changed. Fix the Server mods folder and try again, or carry on with the "
                 + "mods the server already has (your changes stay in the folder).");
         return sb.toString();
     }

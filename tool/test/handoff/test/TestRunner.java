@@ -15,6 +15,7 @@ public final class TestRunner {
     private static final List<Class<?>> CLASSES = List.of(
             UnitTests.class,
             ModsTests.class,
+            SettingsTests.class,
             RepoTests.class,
             LockProtocolTests.class,
             ServerTests.class,

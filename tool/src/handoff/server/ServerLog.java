@@ -38,4 +38,9 @@ public final class ServerLog {
         }
         return new Players(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), names);
     }
+
+    /** Minecraft's colour and style codes (§ + one character) removed, e.g. from RCON replies. */
+    public static String plainText(String s) {
+        return s == null ? "" : s.replaceAll("\u00A7.", "");
+    }
 }

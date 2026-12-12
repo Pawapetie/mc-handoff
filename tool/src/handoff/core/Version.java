@@ -5,7 +5,7 @@ public final class Version {
     private Version() {}
 
     /** Version of this tool. Bump on releases; worlds can require a minimum via pack.properties. */
-    public static final String TOOL = "0.2.0";
+    public static final String TOOL = "0.3.0";
 
     /** Lock protocol version understood by this tool (lock.properties "protocol"). */
     public static final int PROTOCOL = 1;

@@ -8,6 +8,8 @@ Two friends, one modded **Minecraft Java 26.3 / Fabric** world, and no always-on
 - **Your friend's computer went off mid-session:** Play explains, and lets you take over from the last saved world. Their unsaved session is kept as a backup on their computer.
 - **Your own computer lost power mid-session:** next time, Play offers *Continue playing* (nothing is lost) or *Discard*.
 - **You want different server mods:** click **Server mods** (or drop `.jar` files onto the Play window) and change the folder like any mods folder. The next time you host, Play lists your changes and asks before adding them (see below).
+- **You want different server settings:** click **Server settings** and edit `server.properties` or a mod's config file in any text editor. They're used the next time you host, or right away with **Restart server** (see below).
+- **You want to run a command:** while you host, type it in the Play window's **Server console** (e.g. `time set day`), or in the game: everyone on the player list is an operator.
 
 The reservation is a compare-and-swap push to GitHub, so two people can never host at once, even when both press Play at the same moment. The full design is in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -62,6 +64,18 @@ The **Server mods** button in the Play window opens `~/MinecraftHandoff/server-m
 Nothing changes until you press Play and **host**. Play then lists your changes, warns about anything odd (wrong Minecraft version, a missing required mod, removing a mod deletes its blocks from the world) and asks: *Apply and play*, *Play without them* or *Cancel*. Files that can't run on a server (Forge, client-only mods, half-downloaded files) are refused with an explanation. The changes are kept only if the server starts with them; then every host uses them, and everyone's folder follows. If your friend is hosting, your changes wait for your own next session.
 
 These are **server** mods only. Your own game's mods (minimaps, shaders…) stay in your launcher; mods that add blocks, items or creatures must be in both places.
+
+### Server settings
+The **Server settings** button opens `~/MinecraftHandoff/server-settings`:
+- `server.properties`: Minecraft's own settings (`view-distance`, `difficulty`, `pvp`, `motd`, `max-players`, `spawn-protection`, …), one `name=value` per line;
+- `config/`: the server mods' own settings files. A mod creates its file the first time the server runs with it, and it then appears here.
+
+Edit them with any text editor. As with mods, nothing changes until you host: Play lists the changes (`view-distance: 10 → 12`) and asks first. Values Minecraft can't read (`pvp=maybe`) are refused, and so are the settings Play manages itself: `online-mode`, the whitelist, the port, `level-name` and RCON. Commands like `/difficulty` last only until the server restarts; to keep a setting, change it here. Game rules (`/gamerule`) are saved with the world.
+
+### While you host: console, operators, restart
+- **Server console:** the Play window shows the server's log as it runs. Type a command in the box below it (with or without the `/`) and press Enter; the server's answer appears in the log. ↑ and ↓ bring back earlier commands. Typing `stop` does the same as **Stop & save now**: the world is always saved and uploaded.
+- **Operators:** everyone on the world's player list is made an operator each time the server starts, so you can use `/commands` in the game from any computer. A `deop` lasts until the next start.
+- **Restart server** applies the changes waiting in your Server mods and Server settings folders without ending the session (Play asks first, as when hosting). Everyone is disconnected for about a minute. If the server doesn't start with the changes, they're undone, it starts as before, and they stay waiting in your folders.
 
 ### Adding a player
 Do this when nobody is playing, with the Play window closed, on a computer that has pressed Play at least once:

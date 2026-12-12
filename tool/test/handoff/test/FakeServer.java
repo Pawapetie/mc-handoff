@@ -29,9 +29,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>
  * Modes (arguments): {@code crash} (exit 1 at start with a crash report), {@code hang} (never exit after
  * saving), {@code slow} (3 s before Done), {@code oddlist} ("list" replies in an unknown format).
- * A mod whose file name contains "crashes-server" in {@code mods/} also crashes it at start, like a broken mod.
- * On stop it records the mods it ran with in {@code world/data/mods.txt}.
- * RCON commands: list, stop, whitelist add NAME, fake join NAME, fake leave NAME.
+ * A mod whose file name contains "crashes-server" in {@code mods/}, or a {@code motd} containing it, also crashes it at
+ * start, like a broken mod or setting. Each successful start appends the settings it read to
+ * {@code world/data/starts.txt}; on stop it records the mods it ran with in {@code world/data/mods.txt}.
+ * RCON commands: list, stop, whitelist add NAME, op NAME, time set day, say TEXT, fake join NAME, fake leave NAME.
  */
 public final class FakeServer {
     private static final List<String> players = new CopyOnWriteArrayList<>();
@@ -46,7 +47,8 @@ public final class FakeServer {
         int rconPort = p.getInt("rcon.port", 25575);
         String pw = p.get("rcon.password", "");
         say("Starting minecraft server version 26.3 (fake)");
-        if (modes.contains("crash") || mods().stream().anyMatch(m -> m.contains("crashes-server"))) {
+        if (modes.contains("crash") || mods().stream().anyMatch(m -> m.contains("crashes-server"))
+                || p.get("motd", "").contains("crashes-server")) {
             Files.createDirectories(dir.resolve("crash-reports"));
             Files.writeString(dir.resolve("crash-reports").resolve("crash-" + System.nanoTime() + "-server.txt"),
                     "---- Minecraft Crash Report ----\n// fake crash\n", StandardCharsets.UTF_8);
@@ -72,6 +74,11 @@ public final class FakeServer {
             } catch (IOException ignored) { }
         });
         if (modes.contains("slow")) Thread.sleep(3000);
+        Files.createDirectories(dir.resolve("world").resolve("data"));
+        Files.writeString(dir.resolve("world").resolve("data").resolve("starts.txt"),
+                "view-distance=" + p.get("view-distance", "") + " level-name=" + p.get("level-name", "")
+                        + " online-mode=" + p.get("online-mode", "") + " mods=" + String.join(",", mods()) + "\n",
+                StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         say("Done (0.123s)! For help, type \"help\"");
         while (true) Thread.sleep(1000);
     }
@@ -112,19 +119,30 @@ public final class FakeServer {
         if (c.startsWith("fake leave ")) { players.remove(c.substring(11)); return "left"; }
         if (c.startsWith("whitelist add ")) {
             String name = c.substring(14);
-            try {
-                Path w = Path.of("whitelist.json");
-                String prev = Files.exists(w) ? Files.readString(w).strip() : "[]";
-                String entry = "{\"name\":\"" + name + "\"}";
-                String next = prev.equals("[]") ? "[" + entry + "]" : prev.substring(0, prev.length() - 1) + "," + entry + "]";
-                Files.writeString(w, next);
-            } catch (IOException e) {
-                return "error";
-            }
-            return "Added " + name + " to the whitelist";
+            return addTo("whitelist.json", name) ? "Added " + name + " to the whitelist" : "error";
         }
+        if (c.startsWith("op ")) {
+            String name = c.substring(3);
+            return addTo("ops.json", name) ? "Made \u00A7e" + name + "\u00A7r a server operator" : "error";
+        }
+        if (c.equals("time set day")) return "Set the time to 1000";
+        if (c.startsWith("say ")) return "";
         if (c.equals("stop")) { daemon(FakeServer::stop); return "Stopping the server"; }
         return "Unknown command";
+    }
+
+    /** Append {"name":NAME} to a JSON list file like whitelist.json / ops.json. */
+    private static boolean addTo(String file, String name) {
+        try {
+            Path w = Path.of(file);
+            String prev = Files.exists(w) ? Files.readString(w).strip() : "[]";
+            String entry = "{\"name\":\"" + name + "\"}";
+            String next = prev.equals("[]") ? "[" + entry + "]" : prev.substring(0, prev.length() - 1) + "," + entry + "]";
+            Files.writeString(w, next);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private static void stop() {

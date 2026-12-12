@@ -130,6 +130,12 @@ public final class Config {
     /** What the Server mods folder held after its last sync with the shared list. */
     public Path serverModsSnapshot() { return stateDir.resolve("server-mods.synced"); }
 
+    /** The player's "Server settings" folder (DESIGN.md §3.2), next to the world copy. */
+    public Path serverSettingsDir() { return dataDir.resolve("server-settings"); }
+
+    /** What the Server settings folder held after its last sync with the world. */
+    public Path serverSettingsSnapshot() { return stateDir.resolve("server-settings.synced"); }
+
     public String authorEmail() { return machineId + "@mc-handoff.local"; }
 
     /** Problems with where the data directory lives (OneDrive / iCloud would fight git over the files). */

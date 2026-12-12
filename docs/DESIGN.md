@@ -43,8 +43,8 @@ The user's **laptop** is a third host, set up like the desktop (D-019). Clients:
   - It has a single branch, `main`, and **must not have branch protection or rulesets**, because the tool needs leased force pushes.
 - **Per-machine data:** `~/MinecraftHandoff/`.
   - `world/` is the world repo clone, and the server runs in `world/server/`.
-  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag), `session.journal`, `server-mods.synced` (§3.1), logs and the `tmp/` indexes.
-  - `server-mods/` is the player's **Server mods folder** (§3.1).
+  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag), `session.journal`, `server-mods.synced` (§3.1), `server-settings.synced` (§3.2), logs and the `tmp/` indexes.
+  - `server-mods/` is the player's **Server mods folder** (§3.1), and `server-settings/` their **Server settings folder** (§3.2).
   - The tool **refuses** to run if this path is inside OneDrive or iCloud, because those sync clients would fight git over the files.
 - **Tailscale.** Players join each other over the tailnet. The host's 100.x address is found with Java `NetworkInterface` (range 100.64.0.0/10) and published in the lock, so the other player can join automatically.
   - Access policy: the friend is invited and restricted by **grants**, so they can only reach `tag:mc-host` on `tcp:25565` (see §11).
@@ -58,19 +58,19 @@ pack.properties              mc_version, fabric_loader, java_min, protocol, tool
 .gitignore                   allowlist for server/ (below)
 pack/mods/*.jar              the server's mod list (copied to server/mods; changed only via the Server mods folder, §3.1)
 server/fabric-server-launch.jar
-server/server.base.properties   shared settings; the tool GENERATES server/server.properties from it
+server/server.base.properties   shared settings (changed via the Server settings folder, §3.2); the tool GENERATES server/server.properties from it
 server/whitelist.json, ops.json, banned-*.json
-server/config/               Fabric mod configs
+server/config/               Fabric mod configs (changed via the Server settings folder, §3.2)
 server/world/...             whatever Minecraft writes: treated as a black box
 ```
 
 **`.gitignore` is an allowlist** for `server/`. Everything is ignored except `world/`, `server.base.properties`, the JSON lists, `config/` and the launcher jar. `world/session.lock` is also ignored. This keeps logs, crash reports, libraries, mod caches and the generated `server.properties` out of git.
 
-**Generated `server.properties`:** the base settings plus:
-- pinned values: `online-mode=true`, `white-list=true`, `enforce-whitelist=true`, `sync-chunk-writes=true`;
+**Generated `server.properties`:** the base settings plus the **managed settings** (`ServerFiles.managedSettings`):
+- pinned values: `online-mode=true`, `white-list=true`, `enforce-whitelist=true`, `sync-chunk-writes=true`, `server-port`, and `level-name=world` (only `server/world/` is saved with the world, so another name would play a world that is never uploaded);
 - `enable-rcon=true`, `rcon.port`, and a **random per-session `rcon.password`**, with `broadcast-rcon-to-ops=false`.
 
-**Whitelist:** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready, the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json` (case-insensitive), so the server resolves the real account UUIDs. To let a new player in, run **`add-player NAME`** (below); the next host adds them. Never edit the world repo by hand.
+**Whitelist and operators (D-026):** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready (also after a restart), the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json`, and `op` for every listed name not yet in `ops.json` (case-insensitive), so the server resolves the real account UUIDs. Every listed player is therefore an operator; a `deop` lasts until the next start. To let a new player in, run **`add-player NAME`** (below); the next host adds them. Never edit the world repo by hand.
 
 **`add-player NAME`** (D-020) is the only write to the world repo outside a session. It works like this:
 1. Refuse if Play is running on this computer (instance lock), if the name isn't a valid Java username (3–16 `A–Z a–z 0–9 _`), or if this computer has no clone yet.
@@ -91,13 +91,13 @@ server/world/...             whatever Minecraft writes: treated as a black box
 
 **The Server mods folder** (`~/MinecraftHandoff/server-mods/`) is how players change that list. It's a normal folder holding the full list: drag a `.jar` in to add a mod, drop in a new version to update one, delete a `.jar` to remove one. The Play window has a **Server mods** button that opens it, and `.jar` files dropped onto the window are copied into it (D-024). A `How this folder works.txt` file in it explains this.
 
-**Three-way sync.** `state/server-mods.synced` records what the folder held after its last sync (SHA-256 per file). At every sync, against the world copy's `pack/mods` as checked out:
+**Three-way sync** (`SyncedFolder`, shared with §3.2). `state/server-mods.synced` records what the folder held after its last sync (SHA-256 per file). At every sync, against the world copy's `pack/mods` as checked out:
 - a file the player **didn't touch** (folder = snapshot) follows the shared list: copied in, updated or deleted;
 - a file the player **added, replaced or deleted** stays as it is, and is a **pending change** (folder ≠ shared list);
 - the snapshot becomes the shared list. The folder is written first and the snapshot last, so an interrupted sync only leaves changes that already match the shared list, which aren't pending.
 - **A missing folder, or a missing or unreadable snapshot, never reads as "every mod deleted".** The folder is refilled; without a snapshot, only files present in both count as synced, so extra files are additions and missing ones are copied in.
 
-Syncs happen: before reserving the world (Host, below); when joining (so the folder shows what the host's server runs); and after "Safe to leave". Opening the folder when it doesn't exist fills it from the world copy, but only when no session is running or unfinished.
+Syncs happen: before reserving the world (Host, below); when joining (so the folder shows what the host's server runs); and after "Safe to leave". **The snapshot never moves during a session:** if the session is lost or discarded, changes applied in it are still pending in the folder. During a session, "waiting" means *changed in the folder and not yet in the world copy* (`pendingAgainst`, which writes nothing): the window's counter and **Restart server** (§5.2 step 6) use it, so a change applied this session no longer counts. Opening the folder when it doesn't exist fills it from the world copy, but only when no session is running or unfinished.
 
 **Applying changes (Host only).** After resetting to the remote tip and before acquiring the lock:
 1. Sync; if nothing is pending, carry on.
@@ -108,6 +108,22 @@ Syncs happen: before reserving the world (Host, below); when joining (so the fol
 3. Ask. With problems: **[Play without them] [Cancel]**. Otherwise a list (*Add / Update / Replace / Remove*) with the warnings: **[Apply and play] [Play without them] [Cancel]**. Cancel ends Play with nothing changed (the lock was never taken). "Play without them" hosts the shared list; the changes stay pending.
 4. Once the lock is ours (Prepare), copy the confirmed changes into `pack/mods`, checking each copied file against the hash that was shown. If a file changed meanwhile, release the world unchanged and say "press Play again".
 5. The changes are part of the session: **they reach GitHub only with the final publish**, after the server ran with them. If the server doesn't start, the world is released unchanged, the message names the session's mod changes as the likely cause, and they stay pending in the folder. Joining never applies changes; the joiner is told they wait for their next hosted session.
+
+### 3.2 Server settings (D-027)
+**The Server settings folder** (`~/MinecraftHandoff/server-settings/`) works like the Server mods folder (§3.1: same three-way sync, snapshot `state/server-settings.synced`, applied only by a host after a confirmation, kept only if the server starts with the changes, published with the session). It holds:
+- `server.properties` ↔ the world's `server/server.base.properties` (the player sees and edits it under Minecraft's usual name);
+- `config/**` ↔ the world's `server/config/**`, the mods' own settings files, nested folders included. A mod writes its file the first time the server runs with it; since the server's writes count as the world's side, untouched files follow them, so the file appears in the folder after that session.
+
+Details:
+- **Not synced:** editor and system leftovers (`.*`, `*~`, `*.bak`, `*.tmp`, `*.swp`, `Thumbs.db`, `desktop.ini`) and the `How this folder works.txt` file.
+- **`server.properties` can't be deleted:** a missing one is copied back from the world and isn't a change.
+- **Folders the sync leaves empty** are removed from the player's folder (never from the world copy).
+- **Checks** (`SettingsPlan`): `server.properties` is read the way Minecraft reads it (`java.util.Properties`, UTF-8 or Latin-1) on both sides, and the confirmation lists each key (`view-distance: 10 → 12`, `pvp = false (new)`, `motd: removed`). Config files are listed as *Add / Change / Remove*.
+  - **Problems** (stop the changes, like refused mods): changing a managed setting (§3) to anything but its pinned value (`online-mode` with the D-018 reason); a value Minecraft can't read for a known key (whole numbers with a range, e.g. `view-distance` 2–32; `true`/`false`; `difficulty` and `gamemode` names or 0–3); a file over the 95 MB limit.
+  - **No effect, not listed:** deleting a managed line (the tool sets it anyway).
+  - **Warnings:** world-generation keys (`level-seed`, `level-type`, `generator-settings`, `generate-structures`) only affect unexplored land; `hardcore=true`.
+  - Unknown keys pass unchecked (newer Minecraft versions add settings).
+- **Runtime commands vs settings:** `/difficulty` or `whitelist off` change only the running server; `server.properties` is regenerated from the base at every start. Game rules live in the world and persist.
 
 **Git config on every world clone (set by the tool):**
 
@@ -199,7 +215,7 @@ stateDiagram-v2
     Recovery --> Read: discarded / resolved / backed up
     Read --> Decide
     Decide --> ModChanges: FREE
-    ModChanges --> Acquire: none / Apply / Play without them
+    ModChanges --> Acquire: none / Apply / Play without them (mods, then settings)
     ModChanges --> [*]: Cancel (nothing changed)
     Decide --> Join: HOSTING(other), online, port reachable
     Decide --> Wait: SAVING(other) / server starting
@@ -210,7 +226,10 @@ stateDiagram-v2
     Acquire --> Starting: lock is mine (heartbeats start NOW)
     Starting --> Hosting: RCON answers
     Starting --> Publish: server failed to start (release, world unchanged)
-    Hosting --> Stopping: auto-stop / Stop & save / window close
+    Hosting --> Restarting: Restart server
+    Restarting --> Hosting: Cancel / started (with the changes, or as before)
+    Restarting --> Stopping: can't run again (session saved as of the restart)
+    Hosting --> Stopping: auto-stop / Stop & save / window close / console "stop"
     Hosting --> LockLost: heartbeat lease rejected
     Stopping --> Publish
     Publish --> SafeToLeave: push applied + ls-remote verified
@@ -223,7 +242,7 @@ stateDiagram-v2
 
 ### 5.2 Step by step
 
-0. **Start screen (D-024).** The window opens and waits, with **Play** and **Server mods** (§3.1), a line saying how many server mod changes are waiting, and a note if the last session isn't finished. Each press of Play runs a fresh controller; afterwards the window offers **Play again** and **Close**.
+0. **Start screen (D-024).** The window opens and waits, with **Play**, **Server mods** (§3.1) and **Server settings** (§3.2), a line saying how many changes are waiting in each, and a note if the last session isn't finished. Each press of Play runs a fresh controller; afterwards the window offers **Play again** and **Close**.
 1. **Guard and preflight.** A single-instance file lock (`state/tool.lock`) comes first. Then these checks, each with a plain-language fix:
    - **Java ≥ 25.** The tool reuses *its own JVM* for the server and never uses `java` from PATH.
    - **git present.** On a Mac, `xcode-select -p` is checked before touching `/usr/bin/git`.
@@ -251,10 +270,10 @@ stateDiagram-v2
 5. **Host.**
    - **Check there's no unpublished local work**; any found gets backed up first.
    - Reset to `origin/main`, then `git clean -fd`. The clean matters: it removes stale region files from an old fork, while leaving ignored files such as libraries alone.
-   - **Server mod changes** (§3.1): sync the folder, check, ask. Nothing is written to the world copy yet.
+   - **Server mod changes** (§3.1), then **server settings changes** (§3.2): sync each folder, check, ask. Nothing is written to the world copy yet.
    - **Acquire**, and start heartbeats **immediately**. The first run can spend minutes downloading.
    - **Prepare:**
-     - copy the confirmed server mod changes into `pack/mods` (§3.1 step 4);
+     - copy the confirmed server mod changes into `pack/mods` (§3.1 step 4) and the confirmed settings changes into `server/` (§3.2);
      - mirror `pack/mods` to `server/mods`;
      - if Prism is configured, check the instance's MC and loader versions (mods in the player's game are left alone);
      - generate `server.properties` and `eula.txt` (the EULA is accepted once per machine, explicitly).
@@ -266,6 +285,15 @@ stateDiagram-v2
    - **Client:** `prismlauncher --launch <instance> --server 127.0.0.1:25565`.
    - **Keep the machine awake:** Windows uses `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` via FFM, from one long-lived thread. Mac uses `caffeinate -i -w <server pid>`.
    - **Players** come from RCON `list` every 30 s.
+   - **Whitelist and operators:** once ready, every listed player is whitelisted and made an operator (§3).
+   - **Server console (D-025):** the Play window shows the server's output (the tail of the console log) in a **Server console** panel, with a command box. A command (leading `/` optional) goes to the server over RCON, only while hosting, and the reply is shown with colour codes removed. The tool logs each command. `stop` (any case) is not sent: it means **Stop & save now**, so a console stop always saves and uploads. The console only exists on the host's window; on another computer, players use `/commands` in the game as operators.
+   - **[Restart server] (D-027):** confirmed in the window, then, with the world still reserved and heartbeats running:
+     1. Check the changes waiting in both folders (`pendingAgainst`, nothing synced) and ask, with *Apply and restart / Restart without them / Cancel*. The server is still running, so Cancel changes nothing.
+     2. Stop the server (the world is saved to disk). If it didn't stop cleanly, don't start it again: go to Stop and Publish.
+     3. Remember every file the changes touch (`state/tmp/restart-undo`), then apply them to the world copy.
+     4. Start again with the same RCON port and password (the journal gets the new PID). Ready → whitelist and operators, back to Hosting, and the window says what changed.
+     5. Not ready → undo the changes and start as before; they stay waiting in the folders, and the window says so. If even that fails, the session is saved and uploaded as it was at the restart.
+     - Auto-stop starts over with the first-join grace, so everyone has time to reconnect.
    - **Auto-stop** runs 5 min after the last player leaves, with a 20 min grace period before the first join. The UI shows a countdown and **[Keep running]**, which restarts whichever countdown is running.
    - **[Stop & save now]** is the "I'm leaving" button.
 7. **Stop.**
@@ -388,13 +416,13 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
   - Tailscale grants;
   - Prism detection.
 - **Maintenance mode** (Minecraft / Fabric Loader version upgrades under the lock; mods are covered by §3.1), **offline play** (optimistic), and **"save & shut down PC"**.
-- **Server settings** without hand-editing (`server.base.properties`): planned next, along the lines of §3.1.
 
 ## 10. Testing
-Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 57 tests, about 6 minutes on the dev laptop (mostly git process start-up on Windows).
+Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 63 tests, about 7 minutes on the dev laptop (mostly git process start-up on Windows).
 
 - **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing.
 - **ModsTests** (§3.1, pure files): Fabric version predicates (ranges, `~`, `^`, wildcards, lists, pre-releases, "can't tell"); jar recognition (Fabric with `provides` and bundled jar-in-jar ids, client-only, Forge, NeoForge, Quilt, plain jar, not a zip, broken `fabric.mod.json`); the three-way folder sync (the player's additions, removals and replacements survive a sync while untouched files follow the friend's changes; a deleted folder or lost snapshot never reads as removals); apply copies exactly the checked content and refuses a file changed since; import takes only jars and leaves the original; the plan (update by mod id removes the old file, a lost dependency names the removed provider, wrong Minecraft version, client-only and Forge refused, duplicates and oversized files refused, bundled modules and the loader's own `mixinextras` satisfy dependencies).
+- **SettingsTests** (§3.2, pure files): `server.properties` ↔ `server.base.properties` and nested `config/` files sync three-way (the server's rewrite of an untouched config follows, a folder the sync empties is tidied, junk files are ignored, a deleted `server.properties` comes back without being a change); `pendingAgainst` drops changes the world already has without moving the snapshot; the plan lists `old → new`, refuses managed keys (`online-mode`, `level-name`, RCON) and unreadable values, warns about world generation, flags oversized files, and treats a comment-only edit as no change; the generated `server.properties` pins `level-name=world` and the other managed settings while keeping the shared ones.
 - **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check; `resetHardClean` refuses a commit without `lock.properties` and leaves the working tree alone; repo URL matching (`.git`, case, slashes; test ≠ real).
 - **LockProtocolTests:** a real concurrent acquire race (exactly one wins); heartbeat and publish after a takeover are both rejected and leave GitHub untouched; no commit is ever reused and every session commit's parent is the base; pending pushes resolve as landed / not landed / unknown; an offline publish followed by a "restart" re-pushes the **identical** final sha; discard releases the base world with a fresh commit.
 - **ServerTests** (FakeServer as a separate JVM): readiness via RCON, players via `list`, clean stop; kill after the saved line when the server hangs; crash on start detected with its crash report; readiness can be cancelled.
@@ -407,7 +435,10 @@ Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional fi
   - `withPlayers` keeps every other line byte for byte.
 - **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess; a damaged world on GitHub is refused by Play (an existing copy and a first-time clone), by recovery mid-session (journal kept, no backup or reset) and by `add-player`, and nothing is pushed; a clone of a different world is refused by Play and `add-player` until the folder is renamed, and then Play clones and hosts the new world while the old one is never written.
   - **Server mods:** Alice drops three mods → confirm → they're in `pack/mods` on GitHub and the server ran with them; Bob's first Play fills his folder without asking; Bob drops a new version and deletes a mod → the dialog lists the update, the removal and its warning → GitHub has the new list and Bob's folder dropped the old version by itself; Alice's next Play follows without asking and her server runs exactly that list. A mod that stops the server is never saved: world released unchanged, the message names it, and it stays pending. Forge and client-only files are explained; Cancel pushes nothing (not even a lock), "Play without them" hosts and keeps all changes pending. A joiner with a waiting mod is told it waits for their next hosted session, and it never reaches the world.
-- **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. A mod named `*crashes-server*` in `mods/` crashes it at start, and on stop it records its mods in `world/data/mods.txt`. It binds to loopback only.
+  - **Server settings:** Alice's folder shows the shared settings after her first Play, and the server started with the managed values; she changes `view-distance` and adds a mod config → the dialog lists both → GitHub has them and the server ran with them; Bob's Play follows without asking; Bob's `online-mode=false` is refused with the reason and Cancel pushes nothing.
+  - **Console and operators:** commands with and without `/` return the server's answer (colour codes removed, "(done)" for none); `stop` ends the session with a normal save and upload; there's no console before or after hosting; every listed player is in `ops.json` on GitHub, and a console whitelist change is saved with the world.
+  - **Restart:** a settings change made while hosting is asked about and in use after **Restart server**, and no longer counts as waiting; then a mod that crashes the server plus another settings change → the failed start is undone and the server runs again as before; one session, three starts, and only the working change reaches GitHub while the bad mod and the undone setting still wait in the folders.
+- **FakeServer** (test classpath) behaves like a Fabric server on the outside: it prints `Done`, speaks minimal RCON (`list`, `stop`, `whitelist add`, `op` (with a colour code in its reply), `time set day`, `say`, scripted joins and leaves), writes world files with CR/LF/NUL bytes and a `session.lock`, and has `crash`, `hang` and `slow` modes. A mod named `*crashes-server*` in `mods/`, or a `motd` containing that, crashes it at start; each successful start appends the settings it read to `world/data/starts.txt`, and on stop it records its mods in `world/data/mods.txt`. It binds to loopback only.
 - **Real checks (M5):**
   - the Fabric 26.3 server's log lines and RCON behaviour;
   - GitHub's lease behaviour;
