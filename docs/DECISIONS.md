@@ -49,7 +49,7 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 - **Repos:** `mc-handoff` (tool) and `mc-world` (world). `mc-world-test` is used for the M5 checks.
 - **World repo rule:** no branch protection or rulesets.
 
-**D-009 (2026-12-11): Deferred from the PoC: history pruning, live mid-session checkpoints, the setup wizard, maintenance mode and offline play.**
+**D-009 (2026-12-11): Deferred from the PoC: history pruning, live mid-session checkpoints, the setup wizard, maintenance mode and offline play.** *History pruning: superseded by D-030 (2026-12-13), the history trim.*
 - **Why:** These are the riskiest parts, or not needed to prove the Play flow.
   - **Pruning** doesn't promptly shrink GitHub storage.
   - **Checkpoints** run into MC-217729 (save-off doesn't stop autosave).
@@ -178,3 +178,32 @@ Newest at the bottom. Format: **ID: decision.** Context → choice → why → c
 - **Context:** the desktop practised on `mc-world-test` first. Play.app and Prism auto-launch have never run on a Mac.
 - **Choice (the user picked it, 2026-12-12):** fewer steps for the friend. The guide's hand-off test (Mac hosts, then the user hosts, then the Mac hosts with the user joining) runs on `mc-world`.
 - **Risk accepted:** a Mac-only bug could keep the real world reserved until it goes stale (15 min) or block the friend until it's fixed. Lease pushes and the damaged-world guard (D-021) still protect the world's history.
+
+**D-030 (2026-12-13): After every publish, the world's history on GitHub keeps only the newest 5 save points ("history trim"). A new repo is the last resort.**
+- **Context:** every session commits new copies of the region files it touched, and nothing was ever dropped (D-009). On 2026-12-13 `mc-world` was a 191.7 MiB download after 25 commits; one 5.5-hour exploring session added 86.6 MiB, and region files were 93% of the history. GitHub's docs: "ideally less than 1 GB, and less than 5 GB is strongly recommended", 10 GB on disk a recommended maximum, no hard block; they give no timeline for deleting unreachable data after a history rewrite.
+- **Choice (the user, 2026-12-13):** keep 5 sessions; trim automatically at every session end; the friend never deals with it; a new repo only as the last resort ("moving repos can be a lot of work, especially with multiple machines").
+  - **Save point** = consecutive commits with the same `server/` and `pack/` trees, so heartbeats, released sessions and `add-player` never cost one.
+  - The kept commits are re-created with only their parent changed (byte-exact otherwise) and pushed as one lease push expecting the commit just published.
+  - **Only the rebuilt commits are uploaded** (corrected 2026-12-13, see below): before each trim the computer repacks its copy with a reachability bitmap, and the trim refuses a push that would carry more than the commits.
+  - Journal-free, like `add-player` (D-020): both histories hold the same world, so an unknown outcome is left for the next session's trim. It never fails the session, and runs before "Safe to leave".
+  - Every computer's copy is cleaned up too: Play's "Tidying up…" also runs when 100 MB is loose or no longer referenced (DESIGN §5.2 step 1).
+- **Why the lock rules hold:** it only follows this computer's own FREE publish, with a lease on it; `main` never returns to an old sha (the new tip has the just-published tree on a never-seen parent chain); other computers already fetch with `+main` and reset to the tip, and back up only working-tree changes, so no spurious backup branches (DESIGN §4.6).
+- **Corrected for the user:** a trim doesn't overwrite anything. It drops the older history from `main`; GitHub frees the dropped data on its own schedule, which may lag behind what the tool shows.
+- **Setting:** `history_keep_sessions` in `config/shared.properties` (0 switches it off).
+- **Found on the first real trim (2026-12-13):** without help, git sent every file of the kept save points again: 175 MiB in 43 s on the laptop, because git chooses what to push by commit ancestry, and the rebuilt chain shares none with GitHub's. My earlier "only a few hundred bytes" was wrong, and local tests couldn't show it. With a bitmapped pack that includes GitHub's tip, git sees exactly what GitHub has: 498 bytes for the same push. A repack costs 1–7 s at session end and also clears the previous trim's leftovers. A regression test checks that GitHub receives no tree or blob.
+
+**D-031 (2026-12-13): Snapshots are taken on demand ("Claude, take a snapshot") with a `snapshot` command, kept on the user's laptop, and never deleted by the tool.**
+- **Context:** with only 5 save points on GitHub (D-030), older versions need another home. The user: "a snapshot every now and then kept on my laptop. I will ask you to do it"; budget 10 GB.
+- **Choice:** `snapshot` writes `~/MinecraftHandoff/snapshots/world-<UTC>Z-<sha>.bundle`: a git bundle of a **parentless copy** of the newest FREE commit (exactly one world state, ~ the world's own size; same tree, author, dates and message). It's read-only for the world repo, works while someone plays (it takes the version before their session), and refuses while Play runs on the same computer. Above `snapshot_budget_gb` (10) it warns; deleting old snapshots is the user's call.
+- **Why a bundle:** git verifies it (`bundle verify`), it's compact (packed, with deltas), and `restore` can read it straight back into a commit.
+
+**D-032 (2026-12-13): Rolling back is done with a `restore` command (the user picked "build it now"). It keeps today's player list and does nothing without `--yes`.**
+- **Context:** CLAUDE.md forbids hand-editing the world repo (a hand edit deleted the world for 2 minutes on 2026-12-12), so a rollback needs a tested command before it's needed in an emergency.
+- **Choice:** `restore` lists the save points and snapshot files; `restore <snapshot file | save point sha>` shows what it would replace; `--yes` does it. Only while the world is FREE. One fresh commit on top of the current version: the old version's files, but today's `lock.properties` and today's `players=` line, so nobody added since is locked out, and the replaced version stays a save point (a restore can be undone). Decided from `ls-remote`, up to 3 attempts, journal-free; an already-restored world is recognised and nothing is pushed twice.
+- **Mods and settings** come back with the old version and the players' folders follow by their three-way sync (D-023, D-027).
+
+**D-033 (2026-12-13): The world's size on GitHub is measured on every computer but shown only on the user's (`show_storage=true`), with a warning at 1 GB.**
+- **Context:** the user: aim for under 1 GB, warn at 1 GB, show it in the Play window, but "my friend should never have to deal with it". The only earlier warning was a log line at 3 GB of the *local* copy.
+- **Measure:** `git rev-list --objects --disk-usage refs/remotes/origin/main`. On a fresh clone it equals the download from GitHub exactly (191.7 MiB measured on 2026-12-13) and takes 0.2 s; loose objects make it read a little high. It can't see data GitHub hasn't freed yet (D-030).
+- **Where:** Play measures it after its first fetch and after each trim, and writes `state/world-size.properties`; the start screen reads only that file (no git beside a running session). With `show_storage=true` in `local.properties` it shows "World on GitHub: about … of 1 GB · N save points", in orange at `world_size_warn_mb` (1024) or above. `status` prints the size and the save points.
+- **Setup:** the user's laptop and desktop each get `show_storage=true`; the friend's Mac gets nothing.

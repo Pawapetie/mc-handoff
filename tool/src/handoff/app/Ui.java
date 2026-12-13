@@ -39,6 +39,9 @@ public interface Ui {
     /** The Server mods or Server settings folder was synced; a window may refresh what it shows about them. */
     default void serverModsChanged() { }
 
+    /** The world's size on GitHub was measured again (state/world-size.properties); a window may show it. */
+    default void worldSizeChanged() { }
+
     /** A line of the server's own output (for the server console). */
     default void serverLine(String line) { log("[server] " + line); }
 }

@@ -1,6 +1,62 @@
 # Status
 
-_Last updated: 2026-12-13, session 6 (world check). **Still next: the GitHub storage limit** (the user's request). See "Start here"._
+_Last updated: 2026-12-13, session 7 (storage limit: history trim, snapshots, restore, size display; tool 0.4.0). See "Start here"._
+
+**Session 7, the GitHub storage limit (2026-12-13):**
+1. **Problems found** (measured from a fresh bare clone, read-only):
+   - `mc-world` was 25 commits and a **191.7 MiB** download. The current world is ~130 MiB of that; **region files are 93%** of the history.
+   - A quiet session rewrites ~17–19 MiB of region files (+3–12 MiB to the history); the 5.5-h exploring session added 86.6 MiB.
+   - The laptop's own `.git` was **241 MiB**, bigger than GitHub's copy: 1,633 loose objects (172 MiB) never packed, because the tidy-up waited for 2,000.
+   - The only warning was a log line at 3 GB of the *local* copy.
+   - **GitHub's docs (read 2026-12-13):** "ideally less than 1 GB, and less than 5 GB is strongly recommended"; 10 GB on disk is a "recommended maximum"; no hard repo block (Support emails if a repo is too heavy); files warn at 50 MiB and are blocked at 100 MiB; pushes are limited to 2 GB each and 6 per minute per repo; nothing says when unreachable data is deleted after a history rewrite, and Support only removes *sensitive* data.
+2. **The user's requirements:**
+   - 5 sessions on GitHub;
+   - snapshots on demand, on this laptop, 10 GB budget;
+   - aim under 1 GB, warn at 1 GB;
+   - a new repo only as the last resort;
+   - trim at every session end, automatically; the friend never deals with it;
+   - the world stays a black box, and chunk trimming waits until the world is old;
+   - the size shown only on the user's computers;
+   - a `restore` command built now.
+   
+   Corrected for the user: a trim doesn't overwrite anything. It drops old history, and GitHub frees it on its own schedule.
+3. **Built (tool 0.4.0, D-030 to D-033, DESIGN §3.3, §4.6, §5.2 steps 1 and 8, §7 rows 25–29):**
+   - **History trim** (`lock/HistoryTrim.java`): after every publish, keep the newest 5 save points (runs of the same `server/`+`pack/` trees). The kept commits are re-created byte-exact apart from the parent and pushed as one lease push; journal-free. Runs before "Safe to leave" ("Finishing up…").
+   - **Local clean-up:** "Tidying up…" also runs when ≥100 MB is loose or unreferenced.
+   - **Size:** `rev-list --disk-usage` of `origin/main`, written to `state/world-size.properties`; shown on the start screen with `show_storage=true`, orange at 1 GB; also in `status`.
+   - **`snapshot`** (`app/Snapshot.java`): a bundle of a parentless copy of the latest saved world in `~/MinecraftHandoff/snapshots/`.
+   - **`restore`** (`app/Restore.java`): lists save points and snapshots, dry run by default, `--yes` to push; keeps today's lock and player list; FREE only.
+   - New settings in `config/shared.properties`: `history_keep_sessions=5`, `world_size_warn_mb=1024`, `snapshot_budget_gb=10`. Local `show_storage`.
+   - Docs: DESIGN, DECISIONS, README, SETUP-desktop (`show_storage` one-liner), CLAUDE.md (conventions).
+4. **Tests:** `tool\build.ps1 test` → **76 passed, 0 failed** (603 s, 2026-12-13). New: UnitTests ×3 (save points, rebuilt commits, size line and file), **HistoryTests ×6** (byte-exact trim; losing a race to Play; GitHub unreachable; the controller trims at session end and an old copy catches up without a backup; takeover + trim still backs up; tidy-up frees dropped data), AdminTests ×4 (`snapshot`; `restore` from a snapshot and a save point, then the next host plays it; refuses while someone plays and loses races safely; unknown and damaged targets).
+5. **Real checks:** on `mc-world-test` with real GitHub, JDK 25, test data folder `C:\Users\mands\MinecraftHandoff-test`:
+   - **Trim** (run through `HistoryTrim.run`, the code Play calls at session end, from a scratch harness that refuses anything but the test world): 13 commits / 13 save points → **5 commits**, root parentless, all 5 trees unchanged, lock FREE seq 52 untouched; a fresh clone is 17.2 MiB and passes `fsck`. The old chain included the 2026-12-12 hand-edit incident commits; they were simply rebuilt as save points.
+   - **`status`** prints the size (19 MB) and the save points. **`snapshot`**: a 7 MB bundle of the latest saved world (`world-20261212-0540Z-f67724a.bundle`).
+   - **`restore`**: the list, a dry run (nothing pushed), `restore 92f9562 --yes` (differs from `92f9562` only in `lock.properties`), the same again → "already restored", then `restore world-…-f67724a.bundle --yes` → a tree byte-identical to `f67724a`. Lock FREE seq 52 throughout, players kept, no leftover `refs/handoff/*`. `mc-world-test` is now `d4d98f3` (7 save points, trimmed at its next session end).
+   - **Start screen** (rendered offscreen with the tool's `PlayWindow`): "World on GitHub: about 19 MB of 1 GB · 7 save points · checked …" in grey; over the limit, the orange warning.
+   - **Clean-up timing** on a copy of the laptop's real `.git` (1,636 loose objects, 172 MiB loose + 70 MiB packed): `reflog expire` + `gc --prune=now` took **16 s**, 241 → 199 MiB. The laptop's next Play will tidy (loose ≥ 100 MB).
+   - CLI output from Git Bash shows `→`/`—` as `?`/`�` (Java writes the Windows code page to a pipe); the commit messages themselves are UTF-8. Cosmetic.
+   - During these checks the friend was hosting `mc-world` on tool 0.3.0 (MacBook, since 13:35Z, seq 836 at 15:45Z); nothing touched `mc-world`.
+6. **The first real trim happened early, from this laptop (2026-12-13 16:08Z):**
+   - **Cause:** `launchers\windows\Play.cmd` on this laptop runs **this dev folder's** `dist\mc-handoff.jar`, and every `build.ps1` run (tests included) rebuilds it. So uncommitted 0.4.0 went live in the laptop's real Play.
+   - **Sequence:**
+     - 16:03Z: the user pressed Play, it tidied this copy (11 s, 1,636 loose objects packed), and joined the friend.
+     - 16:06Z: the friend's 5-hour session ended (`cbaa0db`, published by 0.3.0).
+     - 16:07Z: Play again: hosted for 12 s, published `6a060d8`, and **trimmed `mc-world` 26 commits → 5 save points** (`11da654`).
+   - **Checked:**
+     - all 5 kept commits are byte-identical to `6a060d8`, `cbaa0db`, `0de49d8`, `0a4b6f7` and `ace3ff0`, apart from the parent;
+     - the root has no parent; fresh clone `fsck` OK;
+     - lock FREE seq 860.
+   - **Full-history backup:** taken afterwards from the laptop's copy, where the old objects were still present (no reflog; the next tidy would have pruned them): `C:\Users\mands\MinecraftHandoff\snapshots\full-history-20261213-before-first-trim.bundle`, 241 MB, `main` = `6a060d8`, 26 commits. Read back into a fresh repo, and `fsck` passes.
+   - **Found: that trim re-uploaded 175 MiB (43 s).** Git chooses what to push by commit ancestry, and the rebuilt chain shares none with GitHub's. **Fixed (tool 0.4.0, D-030, DESIGN §4.6):**
+     - before each trim, `repack -a -d --write-bitmap-index` (6.5 s after the friend's 5-hour session, measured on a copy);
+     - then a bitmap count of what the push would send; it skips unless that is only the rebuilt commits.
+   - **Results of the fix:**
+     - the same push is **498 bytes**;
+     - on `mc-world-test` the fixed trim pushed **5 objects** in ~3 s (7 → 5 save points, tip world unchanged, fresh clone OK);
+     - new regression check: the test fails without the fix (46 world objects re-sent).
+   - **Desktop and Mac** still run 0.3.0 and never trim until the tool is pushed. They handle the trimmed history as designed (reset to the tip, no backup branch).
+7. **Lesson:** on this laptop, building is deploying. Either play from a separate tool clone (like the desktop's `C:\mc-handoff`) or don't build untested changes while the user might press Play.
 
 **Session 6, world check (2026-12-13 ~13:20 UTC, from a scratch bare clone; read-only):**
 - **24 commits; a full clone is 191.7 MiB** (960 objects), up from 59.0 MiB at the end of session 5. Lock FREE seq 713, holder Laptop; the laptop's clone = remote `0de49d8`, clean.
@@ -71,13 +127,14 @@ _Last updated: 2026-12-13, session 6 (world check). **Still next: the GitHub sto
 5. The user ended the session there ("log it and call it a day").
 
 ## ▶ Start here next session
-1. **Session 6's task (the user, 2026-12-12): the GitHub storage limit.** Every session commits the changed world files in full, and history is never pruned (DESIGN §9, D-009), so `mc-world` only grows. Today the tool only logs the repo size and warns above 3 GB.
-   - **Newer baseline (session 6 check above): 24 commits, 191.7 MiB, tree 141.1 MB.** The 86.6 MiB from one exploring session makes this more urgent.
-   - **Baseline, end of session 5:** 13 commits (about 11 played sessions, all on 2026-12-12). A full bare clone is **59.0 MiB** (464 objects, packed); the tracked world tree is **31.6 MB**. That's roughly 5 MiB per session so far, and it grows with the explored area (3,418+ overworld chunks; no Nether or End yet). Earlier points: 5.4 MiB after the first session, and `mc-world-test` 13.2 MiB.
-   - **Check first (don't rely on memory):** GitHub's current limits and how it enforces them (per file: `max_file_mb=95` guards the 100 MB hard limit; per push; the repo-size recommendation or quota for private repos on the user's plan), and how GitHub counts storage (packed size? does it ever shrink after a force-push?).
-   - **Measure:** growth per session from `git count-objects` on a fresh clone, and which files dominate (region `.mca` files rewritten each session, `entities/`, `poi/`).
-   - **Options to weigh with the user:** squashing old history into a snapshot (a lease push of a fresh root commit; the "fresh commit" rule and D-003's single branch must still hold), a second "archive" repo, keeping only the last N sessions, or Git LFS (has its own quota). Every option must keep the lock protocol, the takeover/backup rules and D-021 intact; add a DESIGN section and a decision.
-   - **Ask before** any push that rewrites `mc-world` history.
+1. **Storage work (session 7, tool 0.4.0): rollout.** The user approved everything on 2026-12-13.
+   1. ✅ Full-history backup (see Session 7 item 6).
+   2. ✅ The laptop has `show_storage=true`. **The desktop:** the user runs the one-liner at the end of SETUP-desktop.md.
+   3. ✅ Committed and pushed 2026-12-13 ("History trim, snapshots, restore and the size display"). Every computer updates at its next Play, so the friend's Mac trims from its next session end on.
+   4. ✅ First real trim of `mc-world` (16:08Z, from the laptop; checked).
+   5. **Next laptop session:** the 21 dropped commits' data (~80 MB) leaves the laptop's copy, either through "Tidying up…" at the start (if ≥ 100 MB is unreferenced) or the trim's repack at the end. Then check `.git` ≈ the GitHub size (~173 MB). Check the next trim's log line says "(5 objects)" (or the kept commit count), on the laptop and, via the friend's log if possible, the Mac.
+   6. **Take the first real `snapshot`** when the user asks (or now that the history is short, any time).
+   7. Later: watch the size line. If it creeps toward 1 GB with only 5 save points, the world itself is big. Next would be chunk trimming (only once the world is old, DESIGN §9) or fewer save points; a new repo only as the last resort (D-030).
 2. **Mac follow-ups (low priority, it works):**
    - Ask whether **A3 (the Tailscale grants)** was saved. If not, help fill in the logins; the friend currently has the tailnet's default access to the user's devices.
    - Ask what caused **B6's "SharedWorld instance not found"**, then make B6 find the instance by itself (for example by `name=` in `instance.cfg`), as promised to the user. Record the real Prism paths in SETUP-mac.md, and remove "never run on a real Mac" there and in DESIGN §8 once confirmed.
@@ -98,7 +155,8 @@ _Last updated: 2026-12-13, session 6 (world check). **Still next: the GitHub sto
 **Answer the user gave to "testing or ready?":** still testing. It's a working prototype, not yet for everyday use.
 
 ## Where we are
-- **Code:** PoC complete, plus `add-player`, the damaged-world guard and the same-world check (2026-12-12), plus the **Server mods folder and start screen** (session 3, D-023/D-024), plus the **server console, operators, Server settings folder and restart** (session 4, D-025–D-027; tool 0.3.0). `tool\build.ps1 test` → **63 passed, 0 failed** (2026-12-12, session 4).
+- **Code (session 7, 2026-12-13):** tool **0.4.0** adds the history trim, local tidy-up, size display, `snapshot` and `restore` (D-030–D-033). `tool\build.ps1 test` → **76 passed, 0 failed** (2026-12-13).
+- **Code (before):** PoC complete, plus `add-player`, the damaged-world guard and the same-world check (2026-12-12), plus the **Server mods folder and start screen** (session 3, D-023/D-024), plus the **server console, operators, Server settings folder and restart** (session 4, D-025–D-027; tool 0.3.0). `tool\build.ps1 test` → **63 passed, 0 failed** (2026-12-12, session 4).
 - **Real runs on this laptop**, against `mc-world-test` with a real Fabric 26.3 server (2026-12-12):
   1. **Session 1** (init + first host): reserved in 6 s, the server ready in 22 s including the first-run download, auto-stopped (3-min test grace), saved, uploaded and released. A fresh world is 2.2 MB, and the upload was 0.22 MB compressed.
   2. **Session 2:** started through the real `Play.cmd` launcher. The desktop couldn't connect (it wasn't on the tailnet yet). The user stopped it with Stop & save: clean publish.
@@ -226,6 +284,8 @@ This is the order agreed with the user on 2026-12-12.
 - How much RAM the desktop can give the server.
 
 ## Known limitations (by design, for now)
+- **GitHub's own storage can lag behind a trim:** dropped history is unreachable at once, but GitHub deletes it on its own schedule (undocumented). The size shown is what a fresh download weighs (D-030, D-033).
+- **Older versions than the 5 save points exist only as snapshots on the user's laptop,** taken when the user asks. There's no automatic off-site copy of them.
 - **Server mod and settings changes** apply only when the person who made them hosts (or restarts while hosting). If only the friend hosts for a while, the user's changes wait in the user's folder.
 - **The console is on the host's window only.** On another computer, use in-game commands (every listed player is an operator).
 - **Players' own mods** aren't managed: Minecraft names any missing mods when it refuses a join.

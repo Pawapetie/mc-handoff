@@ -47,7 +47,7 @@ Change `4G` below if needed, then run:
 ```powershell
 $dir = "$env:USERPROFILE\MinecraftHandoff\state"
 New-Item -ItemType Directory -Force $dir | Out-Null
-[IO.File]::WriteAllText("$dir\local.properties", "# Per-machine settings for the Play tool`nmachine_name=Desktop`nserver_xmx=4G`n")
+[IO.File]::WriteAllText("$dir\local.properties", "# Per-machine settings for the Play tool`nmachine_name=Desktop`nserver_xmx=4G`nshow_storage=true`n")
 ```
 
 ### 5. Firewall: let in Tailscale only
@@ -99,3 +99,13 @@ if (Test-Path "$d\state\session.journal") { "STOP: a session isn't finished. Pre
 }
 ```
 This keeps the test world as `world-test-old` (you can delete it later) and removes the test-world line from the settings. Then press **Play**: it updates itself, downloads the real world, and hosts it. The first start downloads the server files again, so it takes about a minute.
+
+---
+
+### One time: show the world's size on the start screen (tool 0.4.0)
+On a desktop set up before 2026-12-13, add `show_storage=true` once. With the Play window closed, in PowerShell:
+```powershell
+$f = "$env:USERPROFILE\MinecraftHandoff\state\local.properties"
+if (Select-String -Path $f -Pattern '^show_storage=' -Quiet) { "Already set." } else { [IO.File]::AppendAllText($f, "`nshow_storage=true`n"); "Done." }
+```
+The next Play shows "World on GitHub: about … of 1 GB" under the mods line. It turns orange at 1 GB; nothing breaks then, but tell Claude.

@@ -75,6 +75,7 @@ public final class WorldRepo {
                 {"core.fsyncMethod", "batch"},
                 {"gc.auto", "0"},
                 {"maintenance.auto", "false"},
+                {"repack.writeBitmaps", "true"},   // keeps the history trim's push tiny (DESIGN.md §4.6)
                 {"core.logAllRefUpdates", "false"},
                 {"core.autocrlf", "false"},
                 {"core.safecrlf", "false"},
@@ -148,6 +149,100 @@ public final class WorldRepo {
         return sha != null && git.run(LOCAL, "cat-file", "-e", sha).ok();
     }
 
+    /** One commit of a first-parent walk: its sha, all its parents, commit time and subject line. */
+    public record LogEntry(String sha, List<String> parents, Instant when, String subject) {}
+
+    /** {@code tip}'s first-parent chain, newest first (the commit itself, its first parent, and so on to the root). */
+    public List<LogEntry> firstParentLog(String tip) throws GitException {
+        String out = git.ok(HEAVY, "log", "--first-parent", "--no-show-signature", "--format=%H%x01%P%x01%ct%x01%s", tip);
+        List<LogEntry> chain = new ArrayList<>();
+        for (String line : out.split("\n")) {
+            if (line.isBlank()) continue;
+            String[] f = line.split("\u0001", 4);
+            List<String> parents = f[1].isBlank() ? List.of() : List.of(f[1].strip().split(" "));
+            chain.add(new LogEntry(f[0].strip(), parents, Instant.ofEpochSecond(Long.parseLong(f[2].strip())),
+                    f.length > 3 ? f[3] : ""));
+        }
+        return chain;
+    }
+
+    /**
+     * For each commit, the ids of its {@code server/} and {@code pack/} trees ("-" when absent), in one git call.
+     * Two commits with the same fingerprint hold the same world, mods and settings (the lock and the player list
+     * aside). Used to tell save points apart (DESIGN.md §4.6).
+     */
+    public List<String> worldFingerprints(List<String> commits) throws GitException {
+        if (commits.isEmpty()) return List.of();
+        StringBuilder in = new StringBuilder();
+        for (String c : commits) in.append(c).append(":server\n").append(c).append(":pack\n");
+        GitResult r = git.run(HEAVY, Map.of(), in.toString().getBytes(StandardCharsets.UTF_8),
+                List.of("cat-file", "--batch-check=%(objectname)"));
+        if (!r.ok()) throw new GitException("git cat-file failed", r);
+        String[] lines = r.out().split("\n");
+        if (lines.length < 2 * commits.size()) throw new GitException("git cat-file gave too few answers", r);
+        List<String> fps = new ArrayList<>();
+        for (int i = 0; i < commits.size(); i++)
+            fps.add(idOrDash(lines[2 * i]) + " " + idOrDash(lines[2 * i + 1]));
+        return fps;
+    }
+
+    private static String idOrDash(String line) {
+        String t = line.strip();
+        return t.endsWith(" missing") || t.isEmpty() ? "-" : t;
+    }
+
+    /** The raw commit object exactly as stored (header lines, a blank line, the message). */
+    public String rawCommit(String sha) throws GitException {
+        GitResult r = git.run(LOCAL, "cat-file", "commit", sha);
+        if (!r.ok()) throw new GitException("git cat-file commit failed", r);
+        return r.out();
+    }
+
+    /** Store a raw commit object (as {@link #rawCommit} returns them) and return its sha. Refs are not moved. */
+    public String writeRawCommit(String raw) throws GitException {
+        return git.ok(LOCAL, Map.of(), raw.getBytes(StandardCharsets.UTF_8),
+                List.of("hash-object", "-t", "commit", "-w", "--stdin"));
+    }
+
+    /**
+     * Bytes this clone keeps on disk for every object reachable from {@code revs} (e.g. "refs/remotes/origin/main",
+     * or "--all"): packed objects at their packed size, loose ones at their own. On a freshly packed clone this is
+     * exactly what a download from GitHub weighs. -1 if this git can't tell (older than 2.31).
+     */
+    public long diskUsage(String... revs) {
+        List<String> args = new ArrayList<>(List.of("rev-list", "--objects", "--disk-usage"));
+        args.addAll(List.of(revs));
+        GitResult r = git.run(HEAVY, Map.of(), null, args);
+        if (!r.ok()) return -1;
+        try { return Long.parseLong(r.out().strip()); } catch (NumberFormatException e) { return -1; }
+    }
+
+    /** True if a pack in this clone has a reachability bitmap (what keeps the history trim's push small). */
+    public boolean hasBitmap() {
+        try (var files = Files.list(dir.resolve(".git").resolve("objects").resolve("pack"))) {
+            return files.anyMatch(p -> p.getFileName().toString().endsWith(".bitmap"));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Pack every reachable object into one pack with a reachability bitmap (DESIGN.md §4.6). */
+    public void writeBitmap() throws GitException {
+        git.ok(HEAVY, "repack", "-a", "-d", "--write-bitmap-index", "-q");
+    }
+
+    /**
+     * How many objects a push of {@code newTip} sends to a remote at {@code remoteTip}. Exact when this clone has
+     * a reachability bitmap; without one git can't see past commit ancestry and the count is far too high.
+     * -1 if git can't tell.
+     */
+    public long objectsToSend(String newTip, String remoteTip) {
+        GitResult r = git.run(HEAVY, Map.of(), null,
+                List.of("rev-list", "--objects", "--use-bitmap-index", newTip, "--not", remoteTip));
+        if (!r.ok()) return -1;
+        return r.out().lines().filter(l -> !l.isBlank()).count();
+    }
+
     /** Contents of a file at a commit, or null if absent. */
     public String readFile(String commit, String path) {
         GitResult r = git.run(LOCAL, "cat-file", "blob", commit + ":" + path);
@@ -182,20 +277,34 @@ public final class WorldRepo {
      */
     public String commitWithFile(String baseTree, String path, String content, String parent,
                                  String message, Instant when) throws GitException {
+        return commitTree(treeWithFiles(baseTree, Map.of(path, content)), parent, message, when);
+    }
+
+    /**
+     * A tree: {@code baseTree} (null = empty) with the given files (path → text) put in or replaced. Built in a
+     * temporary index, so the main index and the working tree are never touched.
+     */
+    public String treeWithFiles(String baseTree, Map<String, String> files) throws GitException {
         Path idx = tempIndex();
         Map<String, String> env = Map.of("GIT_INDEX_FILE", idx.toString());
         try {
             if (baseTree == null) git.ok(LOCAL, env, null, List.of("read-tree", "--empty"));
             else git.ok(LOCAL, env, null, List.of("read-tree", baseTree));
-            String blob = git.ok(LOCAL, Map.of(), content.getBytes(StandardCharsets.UTF_8),
-                    List.of("hash-object", "-w", "--no-filters", "--stdin"));
-            git.ok(LOCAL, env, null, List.of("update-index", "--add", "--cacheinfo", "100644," + blob + "," + path));
-            String tree = git.ok(LOCAL, env, null, List.of("write-tree"));
-            return commitTree(tree, parent, message, when);
+            for (var f : new java.util.TreeMap<>(files).entrySet()) {
+                String blob = git.ok(LOCAL, Map.of(), f.getValue().getBytes(StandardCharsets.UTF_8),
+                        List.of("hash-object", "-w", "--no-filters", "--stdin"));
+                git.ok(LOCAL, env, null, List.of("update-index", "--add", "--cacheinfo", "100644," + blob + "," + f.getKey()));
+            }
+            return git.ok(LOCAL, env, null, List.of("write-tree"));
         } finally {
             deleteQuietly(idx);
             deleteQuietly(Path.of(idx + ".lock"));
         }
+    }
+
+    /** A new commit of {@code tree} with the given parent (null = none). Refs are not moved. */
+    public String newCommit(String tree, String parent, String message, Instant when) throws GitException {
+        return commitTree(tree, parent, message, when);
     }
 
     /** {@code git add -A} into the main index (server must be stopped). */
@@ -258,6 +367,39 @@ public final class WorldRepo {
         git.ok(LOCAL, "update-ref", ref, sha);
     }
 
+    /** Move {@code ref} to {@code sha} only if it still points at {@code expectedOld} (a local compare-and-swap). */
+    public boolean updateRef(String ref, String sha, String expectedOld) {
+        return git.run(LOCAL, "update-ref", ref, sha, expectedOld).ok();
+    }
+
+    public void deleteRef(String ref) {
+        git.run(LOCAL, "update-ref", "-d", ref);
+    }
+
+    // ---------------------------------------------------------------- bundles (snapshots)
+
+    /** Write a bundle file holding {@code ref} and everything it needs. */
+    public void bundleCreate(Path file, String ref) throws GitException {
+        git.ok(HEAVY, "bundle", "create", file.toAbsolutePath().toString(), ref);
+    }
+
+    /** The refs a bundle file holds (ref name → sha). Throws if the file isn't a complete, readable bundle. */
+    public Map<String, String> bundleHeads(Path file) throws GitException {
+        String f = file.toAbsolutePath().toString();
+        git.ok(HEAVY, "bundle", "verify", "--quiet", f);
+        Map<String, String> heads = new java.util.LinkedHashMap<>();
+        for (String line : git.ok(HEAVY, "bundle", "list-heads", f).split("\n")) {
+            String[] p = line.strip().split("\\s+");
+            if (p.length == 2) heads.put(p[1], p[0]);
+        }
+        return heads;
+    }
+
+    /** Copy a bundle's {@code srcRef} into this clone as {@code dstRef}. */
+    public void fetchBundle(Path file, String srcRef, String dstRef) throws GitException {
+        git.ok(HEAVY, "fetch", "--no-tags", file.toAbsolutePath().toString(), "+" + srcRef + ":" + dstRef);
+    }
+
     /** Make the index match HEAD without touching the working tree (git reset --mixed). */
     public void syncIndexToHead() throws GitException {
         git.ok(HEAVY, "reset", "--quiet");
@@ -303,29 +445,44 @@ public final class WorldRepo {
         throw new GitException("git status failed", r);
     }
 
-    public long looseObjectCount() {
-        GitResult r = git.run(LOCAL, "count-objects", "-v");
-        if (!r.ok()) return 0;
-        for (String line : r.out().split("\n")) {
-            if (line.startsWith("count:")) {
-                try { return Long.parseLong(line.substring(6).strip()); } catch (NumberFormatException ignored) { }
-            }
-        }
-        return 0;
+    /** What {@code git count-objects -v} says: loose objects (count, bytes) and packs (count, bytes). */
+    public record ObjectStats(long looseCount, long looseBytes, long packs, long packBytes) {
+        public long totalBytes() { return looseBytes + packBytes; }
     }
 
-    /** Approximate repository size on disk (packs + loose), in bytes. */
-    public long sizeOnDisk() {
+    public ObjectStats objectStats() {
         GitResult r = git.run(LOCAL, "count-objects", "-v");
-        if (!r.ok()) return 0;
-        long kib = 0;
-        for (String line : r.out().split("\n")) {
-            try {
-                if (line.startsWith("size:")) kib += Long.parseLong(line.substring(5).strip());
-                if (line.startsWith("size-pack:")) kib += Long.parseLong(line.substring(10).strip());
-            } catch (NumberFormatException ignored) { }
+        long count = 0, sizeKib = 0, packs = 0, packKib = 0;
+        if (r.ok()) {
+            for (String line : r.out().split("\n")) {
+                int c = line.indexOf(':');
+                if (c < 0) continue;
+                long v;
+                try { v = Long.parseLong(line.substring(c + 1).strip()); } catch (NumberFormatException e) { continue; }
+                switch (line.substring(0, c).strip()) {
+                    case "count" -> count = v;
+                    case "size" -> sizeKib = v;
+                    case "packs" -> packs = v;
+                    case "size-pack" -> packKib = v;
+                    default -> { }
+                }
+            }
         }
-        return kib * 1024;
+        return new ObjectStats(count, sizeKib * 1024, packs, packKib * 1024);
+    }
+
+    public long looseObjectCount() { return objectStats().looseCount(); }
+
+    /** Approximate repository size on disk (packs + loose), in bytes. */
+    public long sizeOnDisk() { return objectStats().totalBytes(); }
+
+    /**
+     * Roughly how much of the clone's disk space holds objects nothing points at any more (sessions dropped by a
+     * history trim, old amended session commits). -1 if this git can't tell.
+     */
+    public long unreferencedBytes(ObjectStats stats) {
+        long used = diskUsage("--all");
+        return used < 0 ? -1 : Math.max(0, stats.totalBytes() - used);
     }
 
     /** Drop unreachable objects (old amended session commits). Never run after "Safe to leave". */

@@ -43,8 +43,9 @@ The user's **laptop** is a third host, set up like the desktop (D-019). Clients:
   - It has a single branch, `main`, and **must not have branch protection or rulesets**, because the tool needs leased force pushes.
 - **Per-machine data:** `~/MinecraftHandoff/`.
   - `world/` is the world repo clone, and the server runs in `world/server/`.
-  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag), `session.journal`, `server-mods.synced` (§3.1), `server-settings.synced` (§3.2), logs and the `tmp/` indexes.
+  - `state/` holds `local.properties` (machine ID and name, RAM, Prism paths, EULA flag, `show_storage`), `session.journal`, `server-mods.synced` (§3.1), `server-settings.synced` (§3.2), `world-size.properties` (§5.2 step 8), logs and the `tmp/` indexes.
   - `server-mods/` is the player's **Server mods folder** (§3.1), and `server-settings/` their **Server settings folder** (§3.2).
+  - `snapshots/` holds the snapshot files `snapshot` writes (§3.3); in practice only on the user's laptop (D-031).
   - The tool **refuses** to run if this path is inside OneDrive or iCloud, because those sync clients would fight git over the files.
 - **Tailscale.** Players join each other over the tailnet. The host's 100.x address is found with Java `NetworkInterface` (range 100.64.0.0/10) and published in the lock, so the other player can join automatically.
   - Access policy: the friend is invited and restricted by **grants**, so they can only reach `tag:mc-host` on `tcp:25565` (see §11).
@@ -72,7 +73,7 @@ server/world/...             whatever Minecraft writes: treated as a black box
 
 **Whitelist and operators (D-026):** `pack.properties` `players=` lists the Minecraft usernames. Each time the server is ready (also after a restart), the tool runs RCON `whitelist add` for every listed name not yet in `whitelist.json`, and `op` for every listed name not yet in `ops.json` (case-insensitive), so the server resolves the real account UUIDs. Every listed player is therefore an operator; a `deop` lasts until the next start. To let a new player in, run **`add-player NAME`** (below); the next host adds them. Never edit the world repo by hand.
 
-**`add-player NAME`** (D-020) is the only write to the world repo outside a session. It works like this:
+**`add-player NAME`** (D-020) is one of the two writes to the world repo outside a session (the other is `restore`, §3.3). It works like this:
 1. Refuse if Play is running on this computer (instance lock), if the name isn't a valid Java username (3–16 `A–Z a–z 0–9 _`), or if this computer has no clone yet.
 2. Fetch, then read `lock.properties` and `pack.properties` at the remote tip. Refuse if either is missing, or if the world needs a newer tool.
 3. If the name is already listed (case-insensitive), do nothing and report success.
@@ -124,6 +125,23 @@ Details:
   - **Warnings:** world-generation keys (`level-seed`, `level-type`, `generator-settings`, `generate-structures`) only affect unexplored land; `hardcore=true`.
   - Unknown keys pass unchecked (newer Minecraft versions add settings).
 - **Runtime commands vs settings:** `/difficulty` or `whitelist off` change only the running server; `server.properties` is regenerated from the base at every start. Game rules live in the world and persist.
+
+### 3.3 Snapshots and restore (D-031, D-032)
+The history on GitHub keeps only the newest save points (§4.6), so older versions of the world are kept as **snapshot files** on the user's laptop, taken when the user asks (Claude runs the command). Both commands refuse to run while a Play window is open on the same computer (instance lock), check that the clone is the configured world (D-022), fetch, and refuse a damaged tip (D-021).
+
+**`snapshot`** is read-only for the world repo:
+1. Pick the newest commit on `main`'s first-parent history whose lock is FREE: the latest saved world. While someone plays, that is the version before their session.
+2. Write a **parentless copy** of that commit (same tree, author, dates and message; `HistoryTrim.withParent(raw, null)`), so the file holds exactly one world state and none of the history before it.
+3. Point the temporary ref `refs/handoff/snapshot` at it, `git bundle create` into `snapshots/world-<UTC yyyyMMdd-HHmm>Z-<short sha>.bundle.tmp`, check with `bundle verify` / `list-heads` that the file holds that commit, move it into place, delete the ref.
+4. Report the file, what it holds, and how full the folder is against `snapshot_budget_gb` (10). It warns above the budget and **never deletes** a snapshot. The same save point twice is a no-op.
+
+**`restore [TARGET] [--yes]`**:
+- Without a target it lists the save points on GitHub (§4.6) and the snapshot files here.
+- **Target:** a snapshot file (a path, or a name in `snapshots/`: `bundle verify`, then fetched into `refs/handoff/restore`, deleted afterwards) or a commit on `main`'s first-parent history (at least 7 hex digits). It must be intact (D-021) and not need a newer tool.
+- **The new commit** (built in a temporary index, `treeWithFiles`): the target's tree, except `lock.properties` (the tip's, so the lock stays FREE with its current `seq`) and `pack.properties`' `players=` line (the tip's, via `AddPlayer.withPlayers`, so nobody added since is locked out). Its parent is the tip, so the version it replaces stays a save point and a restore can be undone.
+- **Without `--yes`** it only says what it would replace and that the player list stays; nothing is pushed. If the built tree equals the tip's, it says "already restored" and pushes nothing (so running it again is safe).
+- **With `--yes`**, up to 3 attempts like `add-player`: refuse unless the lock is FREE (BUSY, or MY_SESSION on the holder's computer); lease-push expecting the tip; decide from `ls-remote` only: **ours** → done (and it says which version to restore to undo it); **still the tip** → the push failed; **something else** → re-read; **unreachable** → "run it again". No journal (D-020's reasoning: nothing local depends on it).
+- Afterwards every computer's next Play resets to the restored version; the Server mods and Server settings folders follow by their three-way sync (§3.1, §3.2), and the next host whitelists and ops today's players (D-026).
 
 **Git config on every world clone (set by the tool):**
 
@@ -200,6 +218,23 @@ history:  ... ── T(FREE) ── S(HOSTING) ⇢ S′(HOSTING, hb) ⇢ S″(SA
   - A wall-clock gap between heartbeats (the machine slept) is logged. The next heartbeat runs within one interval (60 s) of waking; the monotonic clock may not advance during sleep (macOS), so it is not necessarily immediate. If its lease fails, the tool goes into the **lock-lost** flow: stop the server, keep the session as a local `backup/…` branch, explain.
 - **Resuming a session** (recovery's Continue or re-attach) pushes a heartbeat **before** starting anything, because the lock may be hours old. If that heartbeat is LOST, the session goes to a backup branch; if GitHub is unreachable, nothing is started.
 
+### 4.6 History trim (D-030)
+Every session commits complete new copies of the region files it touched, so without a trim `main`'s history (and every clone) only grows. **After every publish that landed, the publishing computer keeps only the newest `history_keep_sessions` (5) save points on GitHub.** Older versions live on as snapshot files (§3.3).
+
+- **Save point:** a run of consecutive first-parent commits with the same `server/` and `pack/` tree ids, i.e. the same world, mods and settings. Lock-only commits (a heartbeat on top of a session), a session released unchanged, a discard, and `add-player` don't start a new one, so they never push out a real restore point. `keepCount` (pure) keeps the commits of the newest 5 runs.
+- **Rebuild:** each kept commit, oldest first, is written again from its raw object (`cat-file commit`) with only its `parent` line changed (the oldest gets none) and stored with `hash-object -t commit -w`. Tree, author, committer, dates and message stay byte for byte, so the rebuild is deterministic. A signature header would no longer match and is dropped (the tool never signs). It refuses a merge commit, a commit that isn't plain UTF-8, a rebuilt commit whose tree differs, or a push that would carry more than the rebuilt commits.
+- **Upload only the commits:** GitHub already has every tree and blob, but git picks what to send by commit ancestry, and the rebuilt chain shares none with GitHub's, so a plain push re-sends every file of the kept save points (175 MiB on 2026-12-13, 43 s). A **reachability bitmap** lets git see exactly what GitHub has, but only if GitHub's tip is inside the bitmapped pack, and that tip is always the commit just published. So, before rebuilding, the trim runs `repack -a -d --write-bitmap-index` (6.5 s after a 5-hour session on the laptop, ~1.4 s when nothing is new). This also drops what the previous trim left on this computer. Then `rev-list --objects --use-bitmap-index <new tip> --not <published>` must list no more than the rebuilt commits; otherwise the trim stands back (SKIPPED) rather than re-upload the world. Measured on `mc-world-test`: 5 objects. Clones also get `repack.writeBitmaps=true`, so every tidy-up writes one too.
+- **Push:** one lease push of the rebuilt tip, expecting the commit just published. **Journal-free**, like `add-player`, because both histories hold the same world: whatever happens, nothing is lost.
+  - Exit 0, or `ls-remote` shows the rebuilt tip → **TRIMMED**: move `origin/main`, and `main` only if it still points at the published commit (`update-ref` with the old value). The tree is the same, so the index and working tree are untouched.
+  - `ls-remote` still shows the published commit → **NOT_APPLIED**; something else (someone pressed Play in between) → **MOVED_ON**; `ls-remote` fails → **UNKNOWN**. All three are only logged: the next session's trim starts from scratch.
+- **The lock rules still hold:**
+  - It runs only right after this computer's own FREE publish, with a lease on that commit, so it can never land on top of a session: a host who acquired in between simply wins the race.
+  - `main` never returns to an earlier sha (ABA): the new tip carries the just-published tree, which no earlier tip had, on a parent chain that never existed before.
+  - Other computers need nothing new: they fetch with `+main`, the host path backs up only *working-tree* changes (`hasLocalChanges`), and `resetHardClean(tip)` moves them onto the new history without a backup branch. Older tool versions behave the same, so `tool_min_version` is unchanged.
+  - An unfinished session whose base was rebuilt ends up exactly where a takeover already put it: "remote moved on" → `backup/<session>` (§6).
+- **When GitHub frees the space:** the dropped commits become unreachable at once, but GitHub doesn't document when it deletes unreachable data, so its own storage may lag behind. Moving to a new repo, the only certain reset, is the user's last resort (D-030).
+- **This computer's copy** shrinks through the clean-up in §5.2 step 1.
+
 ## 5. The Play button
 
 ### 5.1 State machine
@@ -232,7 +267,7 @@ stateDiagram-v2
     Hosting --> Stopping: auto-stop / Stop & save / window close / console "stop"
     Hosting --> LockLost: heartbeat lease rejected
     Stopping --> Publish
-    Publish --> SafeToLeave: push applied + ls-remote verified
+    Publish --> SafeToLeave: push applied + ls-remote verified, then history trim (§4.6)
     Publish --> UploadPending: network down → "don't leave yet" (retrying)
     UploadPending --> SafeToLeave
     LockLost --> [*]: server stopped, session kept as backup branch
@@ -252,7 +287,7 @@ stateDiagram-v2
    - GitHub access is proven by the first fetch (recovery / read); a failure is shown in plain language (no network, SSH key refused, repo not found).
    - **Port 25565 free** is checked only when about to host (a joiner doesn't need it). Port checks bind to loopback only, so they never trigger a Windows Firewall prompt.
    - **Prism configured** (a warning only).
-   - **Git maintenance** (`reflog expire` + `gc --prune=now`) runs **here** when loose objects pile up, never after "Safe to leave".
+   - **Git maintenance** (`reflog expire` + `gc --prune=now`, "Tidying up…") runs **here**, never after "Safe to leave", and only when no journal exists (a running session's commits aren't referenced by local refs). It runs when any of these is true: more than 2,000 loose objects; loose objects of 100 MB or more; or 100 MB or more that nothing references any more (`count-objects` size minus `rev-list --all --objects --disk-usage`: sessions a history trim dropped, old amended session commits). On a git without `--disk-usage` (older than 2.31) only the loose-object rules apply. `backup/*` branches are kept, and keep what they point at.
 2. **Recovery** (§6) runs if the journal exists, can't be read, or the remote lock says *HOSTING by me*.
 3. **Read:** `git fetch origin +main:refs/remotes/origin/main`, then **check the tip is intact** (it has `lock.properties` and `pack.properties`; otherwise stop with "The shared world on GitHub looks damaged", D-021), then parse `lock.properties` and check `protocol` and `tool_min_version`. This is cheap during someone else's session, because only the lock blob changes.
 4. **Decide** (pure function, fully tested):
@@ -305,7 +340,10 @@ stateDiagram-v2
 8. **Publish.**
    - Push a **SAVING** heartbeat, so the other side shows "saving", not "stale".
    - `git add -A`, then **refuse any file over 95 MB** with a message naming it and saying how to exclude it.
-   - Commit F, push, verify with `ls-remote`, then clear the journal → **"✅ Saved to GitHub: safe to leave."** Then sync the Server mods folder; changes still waiting (made during the session, or not applied) are mentioned.
+   - Commit F, push, verify with `ls-remote`, then clear the journal.
+   - **History trim** (§4.6, "Finishing up…"): keep the newest 5 save points on GitHub. It never fails the run; it takes a few seconds: the repack (1–7 s) and a push of a few hundred bytes (timeout 60 s).
+   - **World size** (D-033): `rev-list --objects --disk-usage refs/remotes/origin/main` (what a fresh download weighs; a little high while loose objects are around) and the number of save points go to `state/world-size.properties` (`\n`, UTC, atomic). The same is measured after the first fetch of every Play. At or above `world_size_warn_mb` (1024) it's logged as a warning. The start screen shows it only where `local.properties` has `show_storage=true` (the user's computers), turning orange at the limit; it only reads the file, so it never runs git beside a session.
+   - → **"✅ Saved to GitHub: safe to leave."** Then sync the Server mods folder; changes still waiting (made during the session, or not applied) are mentioned.
    - **If the upload fails:** *"⚠ Not uploaded yet: don't leave"*, with retries and backoff, plus **[Leave anyway]**, which explains that the session uploads on the next Play.
 9. **Closing the window while hosting** → confirm, then run the stop and publish flow. There's also a best-effort shutdown hook.
 
@@ -335,6 +373,7 @@ sequenceDiagram
     P->>G: push SAVING lease=last
     P->>G: push F = world + FREE lease=last
     P->>G: ls-remote == F ✓
+    P->>G: push F′ (newest 5 save points rebuilt) lease=F
     P->>U: ✅ Safe to leave
 ```
 
@@ -370,6 +409,8 @@ An **unreadable journal (garbled, empty or zero-filled) means "recovery required
 
 Every "Continue" or re-attach then **resumes** as described in §4.5: an immediate heartbeat first.
 
+**History trims need no recovery** (§4.6): the trim runs after the journal is cleared, and whether it landed or not, GitHub holds the same world. A computer whose local `main` is on the pre-trim history just resets to the tip on its next Play.
+
 ## 7. Failure matrix
 
 | # | Scenario | Outcome |
@@ -398,6 +439,11 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 | 22 | The Server mods folder is deleted, or its snapshot is lost | Refilled from the shared list; never read as "remove every mod" |
 | 23 | Both players change the mod list between sessions | Untouched files follow the shared list; each player's own changes stay pending until they host. Two versions of one mod are refused as duplicates |
 | 24 | The folder changes while the confirm dialog is open | Only the checked content is applied; otherwise the world is released unchanged and Play says "press Play again" |
+| 25 | Key card pulled (or the network drops) during the history trim | The world is already published. A repack cut short leaves the old packs in place (git writes and fsyncs the new pack before deleting anything). The trim's push landed or it didn't (CAS); either history holds the same world, nothing to recover. An untrimmed history is trimmed at the next session end (§4.6) |
+| 26 | Someone presses Play between a publish and its trim | Whoever pushes first wins. If the acquire wins, the trim is MOVED_ON and the new host's session trims at its end; if the trim wins, the acquire's lease fails and Play re-reads and decides again (#1) |
+| 27 | GitHub keeps dropped history for a while | Not visible from here: the size shown is what a fresh download weighs. GitHub frees unreachable data on its own schedule. A new repo is the last resort (D-030) |
+| 28 | `restore` while someone plays, or someone presses Play during a restore | Refused while the lock isn't FREE ("Bob is playing"). A race is lost safely: the restore's lease fails, it re-reads and refuses; the host's lock stands (§3.3) |
+| 29 | A computer still on the pre-trim history (e.g. it was off for a while) | Its next Play fetches with `+main` and resets to the tip; no backup branch, because only working-tree changes are backed up (§4.6) |
 
 ## 8. Cross-platform notes
 - **Launchers**
@@ -408,7 +454,8 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 - **Native access:** the jar manifest declares `Enable-Native-Access: ALL-UNNAMED`, which the Windows sleep blocker (FFM) needs.
 
 ## 9. Deferred (not in the PoC)
-- **History pruning:** risky, and doesn't promptly shrink GitHub storage. Repo size is monitored instead.
+- ~~History pruning~~: **built** in tool 0.4.0 as the history trim (§4.6, D-030), with snapshots and restore (§3.3).
+- **Chunk trimming** (deleting chunks nobody built in, to shrink the world itself): only once the world is old enough (the user, 2026-12-13). It breaks the "world is a black box" rule, so it needs its own decision.
 - **Live checkpoints** (in case of a power cut mid-session): `save-off` → copy changed files to a staging dir → mtime check → `git --work-tree=staging add`.
 - **Setup wizard:**
   - SSH key generation;
@@ -418,21 +465,32 @@ Every "Continue" or re-attach then **resumes** as described in §4.5: an immedia
 - **Maintenance mode** (Minecraft / Fabric Loader version upgrades under the lock; mods are covered by §3.1), **offline play** (optimistic), and **"save & shut down PC"**.
 
 ## 10. Testing
-Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 63 tests, about 7 minutes on the dev laptop (mostly git process start-up on Windows).
+Run with `tool\build.ps1 test` (Windows) or `tool/build.sh test`; an optional filter runs matching tests only (`tool\build.ps1 test Controller`). 76 tests, about 10 minutes on the dev laptop (mostly git process start-up on Windows).
 
-- **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing.
+- **UnitTests** (pure): journal round trip / missing / zero-filled / truncated; the whole Decide table, including clock skew, tool-too-old and "never probe an empty address"; every `Recovery.analyze` case; server log and `list` parsing; properties, lock and version parsing; save points (runs of the same world; heartbeats, add-player and released sessions don't count; 0 switches trimming off); a rebuilt commit changes only its parent (signature dropped, message untouched even where it looks like a header); the world-size line (under, at and over the limit) and its file (`\n`, UTC, garbage reads as "not measured").
 - **ModsTests** (§3.1, pure files): Fabric version predicates (ranges, `~`, `^`, wildcards, lists, pre-releases, "can't tell"); jar recognition (Fabric with `provides` and bundled jar-in-jar ids, client-only, Forge, NeoForge, Quilt, plain jar, not a zip, broken `fabric.mod.json`); the three-way folder sync (the player's additions, removals and replacements survive a sync while untouched files follow the friend's changes; a deleted folder or lost snapshot never reads as removals); apply copies exactly the checked content and refuses a file changed since; import takes only jars and leaves the original; the plan (update by mod id removes the old file, a lost dependency names the removed provider, wrong Minecraft version, client-only and Forge refused, duplicates and oversized files refused, bundled modules and the loader's own `mixinextras` satisfy dependencies).
 - **SettingsTests** (§3.2, pure files): `server.properties` ↔ `server.base.properties` and nested `config/` files sync three-way (the server's rewrite of an untouched config follows, a folder the sync empties is tidied, junk files are ignored, a deleted `server.properties` comes back without being a change); `pendingAgainst` drops changes the world already has without moving the snapshot; the plan lists `old → new`, refuses managed keys (`online-mode`, `level-name`, RCON) and unreadable values, warns about world generation, flags oversized files, and treats a comment-only edit as no change; the generated `server.properties` pins `level-name=world` and the other managed settings while keeping the shared ones.
 - **RepoTests:** byte-exact round trip of binary, CRLF and Unicode-named files between two clones (this laptop has a global `core.autocrlf=true`, so this really tests the repo settings); the `server/` allowlist (logs, mods, libraries, `server.properties` ignored; whitelist and mod configs tracked); corrupt-index repair; stale `*.lock` removal; the oversized-file check; `resetHardClean` refuses a commit without `lock.properties` and leaves the working tree alone; repo URL matching (`.git`, case, slashes; test ≠ real).
 - **LockProtocolTests:** a real concurrent acquire race (exactly one wins); heartbeat and publish after a takeover are both rejected and leave GitHub untouched; no commit is ever reused and every session commit's parent is the base; pending pushes resolve as landed / not landed / unknown; an offline publish followed by a "restart" re-pushes the **identical** final sha; discard releases the base world with a fresh commit.
 - **ServerTests** (FakeServer as a separate JVM): readiness via RCON, players via `list`, clean stop; kill after the saved line when the server hangs; crash on start detected with its crash report; readiness can be cancelled.
-- **AdminTests** (`add-player`):
-  - only `pack.properties` changes (diff against the old tip), with a fresh commit and the lock untouched, and the next host whitelists the name;
-  - an already-listed name (any case) is a no-op;
-  - it refuses while someone else hosts, and on the host's own machine, and works once the world is free;
-  - it loses a race to someone pressing Play between its read and its push, then re-reads and refuses, so the host's lock stands;
-  - invalid names and a missing clone are refused;
-  - `withPlayers` keeps every other line byte for byte.
+- **HistoryTests** (§4.6, §5.2 step 1):
+  - eight sessions, with an add-player and a released session among them: from the sixth world state on, GitHub keeps exactly five save points, rooted at a parentless commit; every kept commit has the original's tree and (parent aside) raw object; **GitHub receives no tree or blob, only commits** (fails without the bitmap: 46 world objects re-sent); `main` never repeats a sha; the dropped states are unreachable, and a gc on the bare repo frees them;
+  - Bob presses Play between Alice's publish and her trim: the trim stands back (MOVED_ON), Bob's lock and heartbeats are fine, and Bob's own publish then trims;
+  - GitHub unreachable during the trim: UNKNOWN, nothing changed anywhere; the next try trims;
+  - the real controller: a copy on the old history plays without a backup branch, its session end trims GitHub to five save points ("Finishing up…"), its local `main` follows, and the size file is written;
+  - a takeover after which the trim rebuilt the absent host's base: the absent host's next Play still keeps its session as a backup;
+  - each trim's repack clears what the previous trim left; "Tidying up…" runs for what the last trim left, the dropped data leaves the computer, and `fsck` passes.
+- **AdminTests** (`add-player`, `snapshot`, `restore`):
+  - `snapshot`: the bundle holds one parentless commit with the latest *saved* world (not the session being played), the same raw commit apart from the parent, no leftover ref or temp file; a second run is a no-op; no clone or a different world are refused;
+  - `restore`: lists save points and snapshot files; a dry run pushes nothing; `--yes` from a snapshot brings the old world back (later files gone) with today's lock and player list, on top of the replaced version, differing from the snapshot only in `lock.properties`/`pack.properties`; running it again is a no-op; a save point from the history works too; the next host plays the restored world and whitelists today's players;
+  - `restore` refuses while someone plays (and on the host's own computer) and loses a race to someone pressing Play without touching their lock; unknown targets and a bundle that isn't a world are refused;
+  - `add-player`:
+    - only `pack.properties` changes (diff against the old tip), with a fresh commit and the lock untouched, and the next host whitelists the name;
+    - an already-listed name (any case) is a no-op;
+    - it refuses while someone else hosts, and on the host's own machine, and works once the world is free;
+    - it loses a race to someone pressing Play between its read and its push, then re-reads and refuses, so the host's lock stands;
+    - invalid names and a missing clone are refused;
+    - `withPlayers` keeps every other line byte for byte.
 - **ControllerTests** (the real `PlayController`, a scripted UI): Alice plays → auto-stop → safe to leave → Bob's first Play clones and continues the world → Alice's old copy catches up; Bob joins while Alice hosts (and the lock is untouched); power cut → Continue publishes the pre-cut progress; power cut → Discard restores the last save; Bob takes over an offline Alice, then Alice's next Play keeps her session as a backup branch and continues from Bob's world; a host whose lock is taken mid-session stops, keeps a backup and says so; a server that can't start releases the world unchanged; an unreadable `list` reply disables auto-stop instead of stopping on a guess; a damaged world on GitHub is refused by Play (an existing copy and a first-time clone), by recovery mid-session (journal kept, no backup or reset) and by `add-player`, and nothing is pushed; a clone of a different world is refused by Play and `add-player` until the folder is renamed, and then Play clones and hosts the new world while the old one is never written.
   - **Server mods:** Alice drops three mods → confirm → they're in `pack/mods` on GitHub and the server ran with them; Bob's first Play fills his folder without asking; Bob drops a new version and deletes a mod → the dialog lists the update, the removal and its warning → GitHub has the new list and Bob's folder dropped the old version by itself; Alice's next Play follows without asking and her server runs exactly that list. A mod that stops the server is never saved: world released unchanged, the message names it, and it stays pending. Forge and client-only files are explained; Cancel pushes nothing (not even a lock), "Play without them" hosts and keeps all changes pending. A joiner with a waiting mod is told it waits for their next hosted session, and it never reaches the world.
   - **Server settings:** Alice's folder shows the shared settings after her first Play, and the server started with the managed values; she changes `view-distance` and adds a mod config → the dialog lists both → GitHub has them and the server ran with them; Bob's Play follows without asking; Bob's `online-mode=false` is refused with the reason and Cancel pushes nothing.

@@ -3,6 +3,7 @@ package handoff.ui;
 import handoff.app.PlayController;
 import handoff.app.Ui;
 import handoff.core.Config;
+import handoff.core.WorldSize;
 import handoff.mods.ServerMods;
 import handoff.settings.ServerSettings;
 import handoff.sync.SyncedFolder;
@@ -59,6 +60,7 @@ public final class PlayWindow implements Ui {
     private final JLabel headline = new JLabel("Ready to play");
     private final JLabel detail = new JLabel(" ");
     private final JLabel modsInfo = new JLabel(" ");
+    private final JLabel storageInfo = new JLabel(" ");
     private final JLabel banner = new JLabel();
     private final JLabel players = new JLabel();
     private final JLabel address = new JLabel();
@@ -139,7 +141,11 @@ public final class PlayWindow implements Ui {
         top.add(detail);
         top.add(Box.createVerticalStrut(8));
         top.add(modsInfo);
-        for (JLabel l : List.of(banner, headline, detail, modsInfo)) l.setAlignmentX(0f);
+        storageInfo.setForeground(MUTED);
+        storageInfo.setVisible(cfg.showStorage);   // only on the computers of whoever looks after the world (D-033)
+        top.add(Box.createVerticalStrut(4));
+        top.add(storageInfo);
+        for (JLabel l : List.of(banner, headline, detail, modsInfo, storageInfo)) l.setAlignmentX(0f);
 
         hostingPanel.setLayout(new BoxLayout(hostingPanel, BoxLayout.Y_AXIS));
         hostingPanel.setBorder(BorderFactory.createTitledBorder("Server"));
@@ -447,7 +453,16 @@ public final class PlayWindow implements Ui {
                 : "\nChanges are used the next time you host, or when you press Restart server while hosting.");
         String note = modsNote;
         String full = note.isBlank() ? text : text + "\n" + note;
-        onEdt(() -> { modsInfo.setText(wrap(full)); frame.pack(); });
+        WorldSize.Line storage = cfg.showStorage
+                ? WorldSize.describe(WorldSize.load(cfg.worldSizeFile()), cfg.worldSizeWarnBytes) : null;
+        onEdt(() -> {
+            modsInfo.setText(wrap(full));
+            if (storage != null) {
+                storageInfo.setText(wrap(storage.text()));
+                storageInfo.setForeground(storage.over() ? WARN : MUTED);
+            }
+            frame.pack();
+        });
     }
 
     private static String waitingText(int n) {
@@ -610,6 +625,8 @@ public final class PlayWindow implements Ui {
     }
 
     @Override public void serverModsChanged() { updateModsInfo(); }
+
+    @Override public void worldSizeChanged() { if (cfg.showStorage) updateModsInfo(); }
 
     @Override public void serverLine(String line) {
         onEdt(() -> {

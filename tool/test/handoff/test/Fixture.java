@@ -109,6 +109,29 @@ public final class Fixture {
         public Path world(String rel) { return cfg.worldDir.resolve(rel); }
     }
 
+    /**
+     * One whole session on {@code m} through the lock protocol (no server): acquire on the current tip, write the
+     * given world files, publish. Returns the published commit.
+     */
+    public static String quickSession(Machine m, WorldRepo r, java.util.Map<String, byte[]> files) throws Exception {
+        r.fetch();
+        String tip = r.originMain();
+        r.resetHardClean(tip);
+        LockProtocol lp = m.lock(r);
+        handoff.lock.PushOutcome a = lp.acquire(tip, LockInfo.parse(r.readFile(tip, WorldRepo.LOCK_FILE)), false, "");
+        if (!a.applied()) throw new AssertionError(m.name + " couldn't acquire: " + a);
+        for (var f : files.entrySet()) {
+            Path p = m.world(f.getKey());
+            Files.createDirectories(p.getParent());
+            Files.write(p, f.getValue());
+        }
+        handoff.lock.PushOutcome p = lp.publish();
+        if (!p.applied()) throw new AssertionError(m.name + " couldn't publish: " + p);
+        return p.remote();
+    }
+
+    public static byte[] txt(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+
     // ------------------------------------------------------------------ helpers on the fake GitHub
 
     public Git bareGit() { return new Git("git", bare, root.resolve("empty-hooks")); }

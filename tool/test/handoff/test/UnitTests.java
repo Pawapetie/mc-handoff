@@ -4,6 +4,8 @@ import handoff.core.Decider;
 import handoff.core.Journal;
 import handoff.core.Recovery;
 import handoff.core.Version;
+import handoff.core.WorldSize;
+import handoff.lock.HistoryTrim;
 import handoff.lock.LockInfo;
 import handoff.lock.Staleness;
 import handoff.server.ServerLog;
@@ -226,6 +228,66 @@ public final class UnitTests {
         eq(java.util.Set.of("pawapetie", "friend_1"), handoff.server.ServerFiles.whitelistedNames(dir), "names");
         Files.writeString(dir.resolve("whitelist.json"), "not json");
         eq(java.util.Set.of(), handoff.server.ServerFiles.whitelistedNames(dir), "garbage is empty");
+    }
+
+    // ------------------------------------------------------------------ history trim (DESIGN.md §4.6)
+
+    @Test public void savePointsAreRunsOfTheSameWorld() {
+        // newest first: a heartbeat on top of the last session, an add-player (same world), a released session.
+        List<String> fps = List.of("w6", "w6", "w5", "w5", "w4", "w3", "w3", "w2", "w1");
+        eq(6, HistoryTrim.savePoints(fps), "six distinct world states");
+        eq(9, HistoryTrim.keepCount(fps, 6), "six kept: nothing to drop");
+        eq(9, HistoryTrim.keepCount(fps, 10), "fewer save points than kept");
+        eq(8, HistoryTrim.keepCount(fps, 5), "five kept: only w1 goes");
+        eq(5, HistoryTrim.keepCount(fps, 3), "three kept: the whole w3 run goes too");
+        eq(2, HistoryTrim.keepCount(fps, 1), "one kept: the session and its heartbeat");
+        eq(9, HistoryTrim.keepCount(fps, 0), "0 switches trimming off");
+        eq(0, HistoryTrim.savePoints(List.of()), "empty");
+        eq(0, HistoryTrim.keepCount(List.of(), 5), "empty chain keeps nothing");
+        eq(1, HistoryTrim.keepCount(List.of("a"), 5), "a single commit is kept");
+    }
+
+    @Test public void rebuiltCommitsChangeOnlyTheirParent() {
+        String body = "author A <a@x> 1765600000 +0000\ncommitter A <a@x> 1765600000 +0000\n\nSession by Laptop: Sun 13 Dec, 14:25 → 19:59\n";
+        String raw = "tree t1\nparent p1\n" + body;
+        eq("tree t1\nparent n1\n" + body, HistoryTrim.withParent(raw, "n1"), "parent replaced");
+        eq("tree t1\n" + body, HistoryTrim.withParent(raw, null), "root: parent removed");
+        eq("tree t1\nparent n1\n" + body, HistoryTrim.withParent("tree t1\n" + body, "n1"), "a root gets a parent");
+        String signed = "tree t1\nparent p1\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\ngpgsig -----BEGIN-----\n abc\n -----END-----\n\nmsg\n";
+        eq("tree t1\nparent n1\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nmsg\n",
+                HistoryTrim.withParent(signed, "n1"), "a signature that would no longer match is dropped");
+        eq("tree t1\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nfirst\n\nsecond paragraph\nparent x\n",
+                HistoryTrim.withParent("tree t1\nparent p\nauthor A <a@x> 1 +0000\ncommitter A <a@x> 1 +0000\n\nfirst\n\nsecond paragraph\nparent x\n", null),
+                "the message is never touched, even a line that looks like a header");
+        try {
+            HistoryTrim.withParent("not a commit", null);
+            throw new AssertionError("accepted garbage");
+        } catch (IllegalArgumentException expected) { }
+    }
+
+    @Test public void worldSizeLineAndFile() throws Exception {
+        long gb = 1024L * 1024 * 1024;
+        WorldSize.Line none = WorldSize.describe(null, gb);
+        check(!none.over(), "nothing measured is not a warning");
+        check(none.text().contains("not measured yet"), none.text());
+        WorldSize small = new WorldSize(201_000_000L, 5, NOW);
+        WorldSize.Line ok = WorldSize.describe(small, gb);
+        check(!ok.over(), "192 MB is fine");
+        check(ok.text().contains("about 192 MB of 1 GB") && ok.text().contains("5 save points"), ok.text());
+        WorldSize.Line big = WorldSize.describe(new WorldSize(gb + gb / 10, 5, NOW), gb);
+        check(big.over(), "over the limit");
+        check(big.text().contains("about 1.1 GB") && big.text().contains("Everything still works"), big.text());
+        check(WorldSize.describe(new WorldSize(gb, 1, NOW), gb).over(), "warns at the limit itself");
+        eq("12 GB", WorldSize.size(12 * gb), "big sizes in whole GB");
+
+        Path f = tmp("world-size.properties");
+        eq(null, WorldSize.load(f), "missing file");
+        small.save(f);
+        eq(small, WorldSize.load(f), "round trip");
+        String text = Files.readString(f);
+        check(!text.contains("\r") && text.contains("checked_at=2026-12-11T12:00:00Z"), "\\n and UTC: " + text);
+        Files.writeString(f, "garbage");
+        eq(null, WorldSize.load(f), "garbage reads as not measured");
     }
 
     @Test public void versionsAndTimes() {

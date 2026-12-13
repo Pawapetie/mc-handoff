@@ -2,11 +2,14 @@ package handoff.app;
 
 import handoff.core.Config;
 import handoff.core.Version;
+import handoff.core.WorldSize;
 import handoff.git.WorldRepo;
+import handoff.lock.HistoryTrim;
 import handoff.lock.LockInfo;
 import handoff.ui.PlayWindow;
 import handoff.util.Clock;
 import handoff.util.Log;
+import handoff.util.Times;
 
 import javax.swing.JOptionPane;
 import java.net.URISyntaxException;
@@ -21,7 +24,9 @@ import java.util.Arrays;
  *   play                 (default) open the Play window
  *   init-world [opts]    one-time: seed an empty GitHub repo with a new world
  *   add-player NAME      add a Minecraft username to the world's player list (world must be free)
- *   status               print who holds the world
+ *   snapshot             keep the latest saved world as a file in ~/MinecraftHandoff/snapshots
+ *   restore [TARGET] [--yes]   list save points and snapshots, or put one back (world must be free)
+ *   status               print who holds the world, its size and its save points
  *   --version
  * </pre>
  * System properties: -Dhandoff.dataDir=..., -Dhandoff.toolRoot=... (dev/testing).
@@ -41,6 +46,8 @@ public final class Main {
             case "play" -> play(cfg, log);
             case "init-world" -> InitWorld.run(cfg, Arrays.copyOfRange(args, 1, args.length), log);
             case "add-player" -> System.exit(addPlayer(cfg, Arrays.copyOfRange(args, 1, args.length), log));
+            case "snapshot" -> System.exit(snapshot(cfg, log));
+            case "restore" -> System.exit(restore(cfg, Arrays.copyOfRange(args, 1, args.length), log));
             case "status" -> status(cfg);
             default -> { System.err.println("unknown command: " + cmd); System.exit(2); }
         }
@@ -67,6 +74,52 @@ public final class Main {
         } catch (Exception e) {
             log.error("add-player failed", e);
             System.err.println("Couldn't add the player: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private static int snapshot(Config cfg, Log log) {
+        if (!InstanceLock.acquire(cfg.stateDir)) {
+            System.err.println("Play is running on this computer. Close it first, then try again.");
+            return 1;
+        }
+        try {
+            Snapshot.Outcome o = Snapshot.run(cfg, log);
+            log.info("snapshot: " + o.result());
+            boolean ok = o.result() == Snapshot.Result.SAVED || o.result() == Snapshot.Result.ALREADY_SAVED;
+            (ok ? System.out : System.err).println(o.message());
+            return ok ? 0 : 1;
+        } catch (Exception e) {
+            log.error("snapshot failed", e);
+            System.err.println("Couldn't take a snapshot: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private static int restore(Config cfg, String[] args, Log log) {
+        boolean yes = false;
+        String target = null;
+        for (String a : args) {
+            if (a.equals("--yes")) yes = true;
+            else if (target == null) target = a;
+            else { System.err.println("usage: restore [<save point or snapshot file>] [--yes]"); return 2; }
+        }
+        if (!InstanceLock.acquire(cfg.stateDir)) {
+            System.err.println("Play is running on this computer. Close it first, then try again.");
+            return 1;
+        }
+        try {
+            Restore.Outcome o = Restore.run(cfg, target, yes, log);
+            log.info("restore " + target + (yes ? " --yes" : "") + ": " + o.result());
+            boolean ok = switch (o.result()) {
+                case LISTED, DRY_RUN, RESTORED, ALREADY_RESTORED -> true;
+                default -> false;
+            };
+            (ok ? System.out : System.err).println(o.message());
+            return ok ? 0 : 1;
+        } catch (Exception e) {
+            log.error("restore failed", e);
+            System.err.println("Couldn't restore: " + e.getMessage());
             return 1;
         }
     }
@@ -105,6 +158,13 @@ public final class Main {
             return;
         }
         System.out.println(LockInfo.parse(repo.readFile(tip, WorldRepo.LOCK_FILE)).serialize());
+        long bytes = repo.diskUsage(WorldRepo.ORIGIN_MAIN);
+        if (bytes >= 0)
+            System.out.println("size on GitHub: about " + WorldSize.size(bytes) + " (limit we aim for: "
+                    + WorldSize.size(cfg.worldSizeWarnBytes) + ")");
+        System.out.println("save points (newest first; history keeps " + cfg.historyKeep + "):");
+        for (HistoryTrim.SavePoint p : HistoryTrim.savePointList(repo, tip))
+            System.out.println("  " + p.sha().substring(0, 7) + "  " + Times.localDayHm(p.when()) + "  " + p.subject());
     }
 
     /** The tool repo root: -Dhandoff.toolRoot, else walk up from the jar/classes until config/shared.properties. */

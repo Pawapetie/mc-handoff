@@ -20,6 +20,7 @@ public final class TestRunner {
             LockProtocolTests.class,
             ServerTests.class,
             AdminTests.class,
+            HistoryTests.class,
             ControllerTests.class);
 
     public static void main(String[] args) {

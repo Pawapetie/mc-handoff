@@ -38,6 +38,14 @@ public final class Config {
     public int serverPort = 25565;
     public int rconPort = 25575;
     public long maxFileBytes = 95L * 1024 * 1024;
+    /** Save points kept in the world's history on GitHub (DESIGN.md §4.6); 0 switches trimming off. */
+    public int historyKeep = 5;
+    /** Above this, the world's size on GitHub is shown as a warning (D-033). */
+    public long worldSizeWarnBytes = 1024L * 1024 * 1024;
+    /** The snapshots folder may hold this much before `snapshot` warns (D-031). */
+    public long snapshotBudgetBytes = 10L * 1024 * 1024 * 1024;
+    /** Local copy clean-up (DESIGN.md §5.2 step 1) runs when this much is loose or no longer referenced. */
+    public long tidyAfterBytes = 100L * 1024 * 1024;
 
     // --- local (per machine)
     public String machineId = "";
@@ -52,6 +60,8 @@ public final class Config {
     public String joinAddressOverride = "";
     /** Dev/test only: replaces the real server command ("|"-separated). */
     public List<String> serverCommandOverride = List.of();
+    /** Show the world's size on GitHub on the start screen (only on the computers of whoever looks after it, D-033). */
+    public boolean showStorage = false;
 
     public static Config load(Path toolRoot, Path dataDir) throws IOException {
         Config c = new Config();
@@ -80,6 +90,9 @@ public final class Config {
         c.rconPort = s.getInt("rcon_port", 25575);
         c.killAfterSaved = Duration.ofSeconds(s.getInt("stop_kill_after_saved_sec", 30));
         c.maxFileBytes = s.getLong("max_file_mb", 95) * 1024 * 1024;
+        c.historyKeep = s.getInt("history_keep_sessions", 5);
+        c.worldSizeWarnBytes = s.getLong("world_size_warn_mb", 1024) * 1024 * 1024;
+        c.snapshotBudgetBytes = s.getLong("snapshot_budget_gb", 10) * 1024 * 1024 * 1024;
 
         Path localFile = c.stateDir.resolve("local.properties");
         Props l = Props.load(localFile);
@@ -92,6 +105,7 @@ public final class Config {
         c.prismInstance = l.get("prism_instance", "");
         c.eulaAccepted = l.getBool("eula_accepted", false);
         c.joinAddressOverride = l.get("join_address", "");
+        c.showStorage = l.getBool("show_storage", false);
         String override = l.get("server_command", "");
         if (!override.isBlank()) c.serverCommandOverride = List.of(override.split("\\|"));
         if (c.machineId.isBlank() || c.machineName.isBlank()) {
@@ -118,6 +132,12 @@ public final class Config {
     public Path journalFile() { return stateDir.resolve("session.journal"); }
 
     public Path logsDir() { return stateDir.resolve("logs"); }
+
+    /** The last measured size of the world on GitHub ({@link WorldSize}). */
+    public Path worldSizeFile() { return stateDir.resolve("world-size.properties"); }
+
+    /** Where `snapshot` keeps its bundle files (D-031). */
+    public Path snapshotsDir() { return dataDir.resolve("snapshots"); }
 
     public Path serverDir() { return worldDir.resolve("server"); }
 

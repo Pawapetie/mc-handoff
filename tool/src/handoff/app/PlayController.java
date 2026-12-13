@@ -7,11 +7,13 @@ import handoff.core.Decider;
 import handoff.core.Journal;
 import handoff.core.Recovery;
 import handoff.core.Version;
+import handoff.core.WorldSize;
 import handoff.git.DamagedWorldException;
 import handoff.git.Git;
 import handoff.git.GitException;
 import handoff.git.GitResult;
 import handoff.git.WorldRepo;
+import handoff.lock.HistoryTrim;
 import handoff.lock.LockInfo;
 import handoff.lock.LockProtocol;
 import handoff.lock.PushOutcome;
@@ -318,13 +320,54 @@ public final class PlayController implements Runnable {
         if (!removed.isEmpty()) log.warn("removed stale git lock files: " + removed);
         if (repo.head() != null && repo.repairIndexIfCorrupt()) log.warn("git index was corrupt; rebuilt it");
         // Housekeeping only when no session exists: an active session's commits are not referenced by local refs.
-        if (!Files.exists(cfg.journalFile()) && repo.looseObjectCount() > 2000) {
-            ui.status("Tidying up…", "Cleaning old data out of the local copy.");
-            repo.maintenance();
+        if (!Files.exists(cfg.journalFile())) tidyIfNeeded();
+    }
+
+    /**
+     * Pack loose objects and drop what nothing points at any more (sessions a history trim dropped, old amended
+     * session commits), so this computer's copy shrinks along with GitHub's (DESIGN.md §5.2 step 1).
+     */
+    private void tidyIfNeeded() throws GitException {
+        WorldRepo.ObjectStats st = repo.objectStats();
+        long unreferenced = repo.unreferencedBytes(st);
+        boolean tidy = st.looseCount() > 2000 || st.looseBytes() >= cfg.tidyAfterBytes
+                || (unreferenced >= 0 && unreferenced >= cfg.tidyAfterBytes);
+        if (!tidy) return;
+        log.info("tidying the local copy: " + st + ", unreferenced " + (unreferenced < 0 ? "unknown" : (unreferenced >> 20) + " MB"));
+        ui.status("Tidying up…", "Cleaning old data out of this computer's copy of the world.");
+        long t0 = System.nanoTime();
+        repo.maintenance();
+        log.info("tidied in " + (System.nanoTime() - t0) / 1_000_000 + " ms: " + repo.objectStats());
+    }
+
+    /** Measure the world's size on GitHub and save it for the start screen (D-033). Never fails the run. */
+    private void recordWorldSize() {
+        try {
+            String tip = repo.originMain();
+            if (tip == null) return;
+            long bytes = repo.diskUsage(WorldRepo.ORIGIN_MAIN);
+            if (bytes < 0) { log.info("this git can't measure the world's size (needs git 2.31+)"); return; }
+            WorldSize ws = new WorldSize(bytes, HistoryTrim.countSavePoints(repo, tip), clock.now());
+            ws.save(cfg.worldSizeFile());
+            String line = "world on GitHub: about " + WorldSize.size(bytes) + ", " + ws.savePoints() + " save points";
+            if (bytes >= cfg.worldSizeWarnBytes) log.warn(line + " (over the " + WorldSize.size(cfg.worldSizeWarnBytes) + " limit)");
+            else log.info(line);
+            ui.worldSizeChanged();
+        } catch (Exception e) {
+            log.warn("could not measure the world's size: " + e.getMessage());
         }
-        long size = repo.sizeOnDisk();
-        if (size > 3L * 1024 * 1024 * 1024)
-            log.warn("world repo is " + (size >> 20) + " MB on disk; GitHub recommends keeping repos under ~5 GB");
+    }
+
+    /**
+     * Right after our own publish landed: keep only the newest save points on GitHub (DESIGN.md §4.6). The world
+     * is already safe, so this never fails the run; whatever it can't do is left for the next session.
+     */
+    private void trimHistory(String published) {
+        if (published == null || cfg.historyKeep <= 0) return;
+        ui.status("Finishing up…", "Tidying the world's history on GitHub.");
+        HistoryTrim.Outcome t = HistoryTrim.run(repo, published, cfg.historyKeep, Duration.ofSeconds(60), log);
+        log.info("history trim: " + t);
+        recordWorldSize();
     }
 
     // ------------------------------------------------------------------ recovery (DESIGN.md §6)
@@ -425,11 +468,13 @@ public final class PlayController implements Runnable {
 
     private void decideLoop() throws Exception {
         Staleness.Thresholds th = new Staleness.Thresholds(cfg.onlineMax, cfg.offlineAfter);
+        boolean measured = false;
         while (true) {
             if (cancelRequested.get()) throw new Finish(Ui.Tone.NEUTRAL, "Cancelled", "Nothing was changed.");
             stage = Stage.DECIDING;
             ui.status("Checking who's playing…", "");
             repo.fetch();
+            if (!measured) { recordWorldSize(); measured = true; }
             String tip = repo.originMain();
             if (tip == null)
                 throw new Finish(Ui.Tone.BAD, "The shared world isn't set up yet",
@@ -1030,7 +1075,7 @@ public final class PlayController implements Runnable {
             first = false;
             log.info("publish: " + o.kind() + " " + o.detail());
             switch (o.kind()) {
-                case APPLIED -> { ui.uploadPending(false); ui.banner(null); return; }
+                case APPLIED -> { ui.uploadPending(false); ui.banner(null); trimHistory(o.remote()); return; }
                 case LOST -> { lockLostTo = remoteHolder(o.remote()); handleLostAfterStop(); return; }
                 case NOT_APPLIED, UNKNOWN -> {
                     attempt++;
