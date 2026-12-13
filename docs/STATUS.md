@@ -1,6 +1,25 @@
 # Status
 
-_Last updated: 2026-12-12, end of session 5. **Next session (6): the GitHub storage limit** (the user's request). See "Start here"._
+_Last updated: 2026-12-13, session 6 (world check). **Still next: the GitHub storage limit** (the user's request). See "Start here"._
+
+**Session 6, world check (2026-12-13 ~13:20 UTC, from a scratch bare clone; read-only):**
+- **24 commits; a full clone is 191.7 MiB** (960 objects), up from 59.0 MiB at the end of session 5. Lock FREE seq 713, holder Laptop; the laptop's clone = remote `0de49d8`, clean.
+- **Tracked tree 141.1 MB**: overworld `region/` 123.9 MB (36 files, largest 9.7 MB), `entities/` 5.2 MB, `poi/` 1.0 MB, `pack/mods` 10.6 MB.
+- **The last session added most of it:** `0de49d8` Laptop 14:25–19:59 local (5.5 h, both players, the friend joining from the Mac). The tree went 38.5 → 141.1 MB and the push added **86.6 MiB** (publish took 31 s). Full chunks went **1,807 → 10,182** (18,446 chunks in all, the rest proto-chunks at the edges). Area: x −1024…1535, z −2560…2047 (plus one stray proto-chunk in `r.0.12`). Still no Nether or End chunks.
+- **Per-session cost:** sessions that explore little still add 3–12 MiB, because any changed chunk rewrites its whole region file. Exploring adds far more.
+- **Players:** `payTVgamer` 6.9 h played, 0 deaths, level 24, iron armour. `_MrChippy_` 5.9 h, 3 deaths, level 18, diamond chestplate. Both are at the base near spawn (560, 72, 384).
+- **The console was used for real:** `gamerule players_sleeping_percentage 0` and `gamerule spawn_phantoms false`. Logged, and saved in `game_rules.dat`.
+- **Server log, last session:** no "Can't keep up". There was one burst of 57 "Oak Boat moved too quickly" warnings at 19:24, and 674 "standing on air - force-sending blocks below" lines (vanilla `ServerGamePacketListenerImpl`, not a mod; they started with fast exploring).
+- **World generation check (the user: "the world feels dull, biomes huge, ~1000-block ocean; is it generated correctly?"). Verdict: it is vanilla.**
+  - `world_gen_settings.dat`: `minecraft:noise` + `multi_noise` preset `minecraft:overworld`, settings `minecraft:overworld` (not Large Biomes, not Amplified), seed `7643460115318225051`. Datapacks: `vanilla` + `fabric-convention-tags-v2` (tags only).
+  - Mods that touch generation: **Fast Noise** (`zfastnoise`: replaces `populateNoise` and `populateBiomes`) and **C2ME** (worldgen optimisations, native math). Both claim vanilla parity. FerriteCore was the only mod for the first 675 full chunks (before `f0834dc`).
+  - **Test:** Mojang's signed `server-26.3.jar` (`jarsigner`: verified, CN=Mojang), run with **no mods** in the scratch folder, same seed, regenerated 50 tiles of 16×16 chunks (9,870 of the real world's 10,182 explored chunks), then compared chunk by chunk.
+  - **Biomes: identical in all 10,067 chunks** (every 4×4×4 cell, before and after the mods). World spawn identical (560, 72, 384).
+  - **Blocks:** in 150 random untouched chunks generated with the mods, 99.76% identical. The 0.24% are decorations: tree leaves and logs, leaf litter, granite/diorite/andesite blobs, coal ore, seagrass, kelp. **Control: a second clean vanilla run, in reverse order, differs from the first by 0.19%** with the same kinds of block (decorations that overlap chunk borders depend on generation order). So the mods add nothing measurable.
+  - The ocean north of the base really is ~1,000–1,500 blocks wide (x=560: z 224 → −1296), and vanilla makes the same ocean.
+  - Nearest biomes and structures from the base (vanilla `/locate`, valid for the real world): see the session 6 answer; e.g. cherry grove 1,360 SE, jungle 2,310 NW, desert 5,000 NW, badlands 6,100 NW, plains village 475 SE, trial chambers 336 NE, ancient city 768 S, stronghold 1,572 SE.
+  - **Lesson for scratch servers:** 26.x pauses an empty server after 60 s (`pause-when-empty-seconds`), and forceloaded chunks then stop generating. Set it to `0` for a headless generation run.
+- **Small bug found:** **`.DS_Store` is committed at the world repo root** (added by MacBook `b553965`). Publish runs `git add -A`, and the world `.gitignore` (`world-template/dot-gitignore`) doesn't list it. Harmless (6–10 KB) but untidy. **Proposed, not done:** ignore `.DS_Store` (and `Thumbs.db`/`desktop.ini`) through the clone's `.git/info/exclude` or the template, and drop the committed copy in a normal session publish. Ask first.
 
 **Session 5 in short:**
 1. **Wrote [docs/SETUP-mac.md](SETUP-mac.md)** (the user's request). **Part A** is for the user: share `mc-handoff` and `mc-world` on GitHub, invite the friend to the tailnet, the grants policy, and `add-player`. **Part B** is for the friend: Xcode CLT (git), Temurin 25 aarch64 `.pkg`, Tailscale, their own SSH key, the invitations, Prism (instance **`SharedWorld`**, 26.3 + Fabric **0.20.1**), the clone in `~/mc-handoff`, Play.app on the Dock, `local.properties`, a three-part hand-off test, and "if something goes wrong".
@@ -53,6 +72,7 @@ _Last updated: 2026-12-12, end of session 5. **Next session (6): the GitHub stor
 
 ## ▶ Start here next session
 1. **Session 6's task (the user, 2026-12-12): the GitHub storage limit.** Every session commits the changed world files in full, and history is never pruned (DESIGN §9, D-009), so `mc-world` only grows. Today the tool only logs the repo size and warns above 3 GB.
+   - **Newer baseline (session 6 check above): 24 commits, 191.7 MiB, tree 141.1 MB.** The 86.6 MiB from one exploring session makes this more urgent.
    - **Baseline, end of session 5:** 13 commits (about 11 played sessions, all on 2026-12-12). A full bare clone is **59.0 MiB** (464 objects, packed); the tracked world tree is **31.6 MB**. That's roughly 5 MiB per session so far, and it grows with the explored area (3,418+ overworld chunks; no Nether or End yet). Earlier points: 5.4 MiB after the first session, and `mc-world-test` 13.2 MiB.
    - **Check first (don't rely on memory):** GitHub's current limits and how it enforces them (per file: `max_file_mb=95` guards the 100 MB hard limit; per push; the repo-size recommendation or quota for private repos on the user's plan), and how GitHub counts storage (packed size? does it ever shrink after a force-push?).
    - **Measure:** growth per session from `git count-objects` on a fresh clone, and which files dominate (region `.mca` files rewritten each session, `entities/`, `poi/`).
