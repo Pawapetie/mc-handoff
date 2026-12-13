@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-13, session 7 (storage limit: history trim, snapshots, restore, size display; tool 0.4.0). See "Start here"._
+_Last updated: 2026-12-13 ~16:50 UTC, end of session 7 (storage limit: history trim, snapshots, restore, size display; tool 0.4.0, pushed). `mc-world` is FREE at `11da654` (5 save points, ~173 MB). See "Start here"._
 
 **Session 7, the GitHub storage limit (2026-12-13):**
 1. **Problems found** (measured from a fresh bare clone, read-only):
@@ -179,7 +179,6 @@ _Last updated: 2026-12-13, session 7 (storage limit: history trim, snapshots, re
   - The laptop's clone never fetched the broken tip.
   - **Lesson:** don't hand-edit the world repo; build `add-player` (step 3).
 - The user's earlier template edit (`online-mode=false`) was reverted at their request on 2026-12-12; the template now defaults to `difficulty=hard`.
-- **This end-of-session STATUS.md update may not be committed yet:** check `git status` and ask the user before committing.
 
 ## Environment (as of 2026-12-12)
 - **Laptop** (dev machine and current test host, and a **real host** from now on, D-019; 13.7 GB RAM, Ryzen 5 6600HS, battery):
@@ -282,6 +281,7 @@ This is the order agreed with the user on 2026-12-12.
 - **The friend's names**, to replace the placeholders in SETUP-mac.md: GitHub username and Tailscale login (the Java name is known: `_MrChippy_`), plus the user's own Tailscale login as the Users page shows it. Also confirm their Game Pass is PC Game Pass or Ultimate, which includes Java Edition. Prism tells: B4 stops if the account doesn't own Java Edition.
 - Whether `pawapetie` should stay on the player list (the user's account is `payTVgamer`).
 - How much RAM the desktop can give the server.
+- Whether to set up a **separate tool clone for playing on this laptop** (like the desktop's `C:\mc-handoff`), so building here no longer changes what the laptop's Play runs (Session 7 item 7). Offered at the end of session 7, no answer yet.
 
 ## Known limitations (by design, for now)
 - **GitHub's own storage can lag behind a trim:** dropped history is unreachable at once, but GitHub deletes it on its own schedule (undocumented). The size shown is what a fresh download weighs (D-030, D-033).
