@@ -133,7 +133,7 @@ _Last updated: 2026-12-13, session 7 (storage limit: history trim, snapshots, re
    3. ✅ Committed and pushed 2026-12-13 ("History trim, snapshots, restore and the size display"). Every computer updates at its next Play, so the friend's Mac trims from its next session end on.
    4. ✅ First real trim of `mc-world` (16:08Z, from the laptop; checked).
    5. **Next laptop session:** the 21 dropped commits' data (~80 MB) leaves the laptop's copy, either through "Tidying up…" at the start (if ≥ 100 MB is unreferenced) or the trim's repack at the end. Then check `.git` ≈ the GitHub size (~173 MB). Check the next trim's log line says "(5 objects)" (or the kept commit count), on the laptop and, via the friend's log if possible, the Mac.
-   6. **Take the first real `snapshot`** when the user asks (or now that the history is short, any time).
+   6. ✅ First real snapshot (16:40Z): `world-20261213-1607Z-11da654.bundle`, 110 MB, the world as of the 23:07 session. The snapshots folder holds 2 files, 340 MB of 10 GB (with the full-history backup). Next ones: when the user asks.
    7. Later: watch the size line. If it creeps toward 1 GB with only 5 save points, the world itself is big. Next would be chunk trimming (only once the world is old, DESIGN §9) or fewer save points; a new repo only as the last resort (D-030).
 2. **Mac follow-ups (low priority, it works):**
    - Ask whether **A3 (the Tailscale grants)** was saved. If not, help fill in the logins; the friend currently has the tailnet's default access to the user's devices.
