@@ -1,6 +1,28 @@
 # Status
 
-_Last updated: 2026-12-15, session 8 (moving Host C to a new laptop, D-034; packed, not yet set up). `mc-world` is at `3bc8186` ("Session by Laptop: Mon 14 Dec, 00:09 → 01:49"). See "Start here"._
+_Last updated: 2026-12-15, session 9 (the new laptop is set up and has hosted; only retiring the old Lenovo remains, D-034). `mc-world` is at `4a361e1` ("Session by Laptop: Tue 15 Dec, 16:03 → 16:09", the new laptop's first). See "Start here"._
+
+**Session 9, the new laptop set up (2026-12-15), following the package's `CLAUDE.md`:**
+1. **Preflight:** all 27 package files matched `SHA256SUMS.txt`. Git 2.56.1 (identity `Pawapetie` already set), Temurin JDK 25 already installed, Tailscale already logged in, 16 GB RAM (→ `server_xmx=4G`). No `gh` CLI, so the key was added on the website.
+   - **Surprise:** the old Lenovo is called **`ideapad`** in the tailnet, not `babel`; same address `100.83.7.41`. The user confirmed it's the old laptop.
+2. **Done:**
+   - Claude's project memory and chats are in `~/.claude/projects/C--Pi-Claude-Projects-Minecraft-Server` (19 files, hashes checked).
+   - New SSH key "mc-handoff new laptop" was added on GitHub. GitHub's host key was pinned and checked (`SHA256:+DiY3wvv…`).
+   - Two clones at `e91b197`: the dev folder (this one) and the Play copy `C:\mc-handoff`. A Desktop shortcut "Play" points to the latter.
+   - `state/local.properties` was written without a `machine_id`. No `java_home.txt` is needed, because the JDK is under Eclipse Adoptium. `HANDOFF_DRYRUN` printed the right ROOT and JDK.
+   - Both snapshots were copied to `~/MinecraftHandoff/snapshots/`: same SHA-256 and sizes, and `git bundle verify` is okay (full history `main` = `6a060d8`). The old logs are in `state/logs/old-laptop/`.
+   - Firewall rule "Minecraft (Tailscale only)" (TCP 25565, the JDK's `java.exe`, `100.64.0.0/10`, all profiles). No Windows prompt appeared, and no other Java rules exist.
+3. **First real session from the new laptop:**
+   - Before it, `mc-world` was `c2fede6`. The Mac had played 4 sessions (Mon 14 Dec 05:57 → Tue 15 Dec 07:10 local) after the old laptop's last session `3bc8186` (13 Dec 18:50Z). Session 8's "`mc-world` is at `3bc8186`" was the old laptop's own clone, which hadn't fetched them.
+   - The laptop **hosted**, `payTVgamer` joined from the desktop, Stop & save was CLEAN, and the publish was APPLIED.
+   - **The history trim** kept 5 of 6 save points and pushed **5 objects** (the session 7 fix works on a real trim). `520926b` has the same tree as the Mac's `c2fede6`.
+   - **Checked:**
+     - the new `machine_id` is `0555285d-…` (not `542f9c6d-…`);
+     - remote `main` = the local clone = `4a361e1`, authored `Laptop <0555285d-…@mc-handoff.local>`;
+     - the lock is FREE (seq 1592), the clone clean, no journal.
+   - The size is ~237 MB of 1 GB (on the start screen and in `status`).
+4. **Admin tools:** `status` prints the lock, size and 5 save points. `restore` with no target lists the 5 save points and both snapshot files (nothing pushed).
+5. **Dev check:** `tool\build.ps1 test` → **76 passed, 0 failed** (515 s). The rebuilt `dist\mc-handoff.jar` was restored, not committed.
 
 **Session 8, moving to a new laptop (2026-12-15):**
 1. **Why:** the Lenovo laptop (Host C, the dev machine) must be returned within 1–2 weeks. The new laptop already has Java, Git, Docker and Claude Code (same account) and the user's other projects. The user wants "full control" there, and no placing files by hand.
@@ -145,22 +167,19 @@ _Last updated: 2026-12-15, session 8 (moving Host C to a new laptop, D-034; pack
 5. The user ended the session there ("log it and call it a day").
 
 ## ▶ Start here next session
-0. **Finish moving to the new laptop (D-034, session 8).** Claude on the new laptop follows `CLAUDE.md` inside the unzipped `mc-migration` package. Then:
-   - fill in the new laptop's facts here (Environment) and in CLAUDE.md (Host C);
-   - change `100.83.7.41` in SETUP-desktop.md B3 to "the address Play shows";
-   - update the memory `laptop-build-is-deploy`.
-
-   **Retire the old laptop only after the new one has hosted and published a real session:**
-   - delete GitHub key "mc-handoff laptop";
-   - remove `babel` from the tailnet;
-   - check the lock isn't held by `542f9c6d-…`;
-   - delete its project data (ask first).
+0. **Retire the old Lenovo (D-034).** The new laptop is set up and has hosted and published a real session (session 9), so only the retirement remains (step 14 of the package's `CLAUDE.md`):
+   - stop pressing Play on the old laptop;
+   - on it: check there's no `session.journal` and the lock isn't held by `542f9c6d-…`;
+   - delete GitHub key "mc-handoff laptop" (`SHA256:jdf4fAL0…`);
+   - remove **`ideapad`** (formerly `babel`, `100.83.7.41`) from the tailnet;
+   - delete its project data (ask first), or reset Windows;
+   - record it here, then delete the `mc-migration` package on the new laptop (ask first).
 1. **Storage work (session 7, tool 0.4.0): rollout.** The user approved everything on 2026-12-13.
    1. ✅ Full-history backup (see Session 7 item 6).
    2. ✅ The laptop has `show_storage=true`. **The desktop:** the user runs the one-liner at the end of SETUP-desktop.md.
    3. ✅ Committed and pushed 2026-12-13 ("History trim, snapshots, restore and the size display"). Every computer updates at its next Play, so the friend's Mac trims from its next session end on.
    4. ✅ First real trim of `mc-world` (16:08Z, from the laptop; checked).
-   5. **Next laptop session:** the 21 dropped commits' data (~80 MB) leaves the laptop's copy, either through "Tidying up…" at the start (if ≥ 100 MB is unreferenced) or the trim's repack at the end. Then check `.git` ≈ the GitHub size (~173 MB). Check the next trim's log line says "(5 objects)" (or the kept commit count), on the laptop and, via the friend's log if possible, the Mac.
+   5. ✅ **On the new laptop (session 9):** its first trim pushed "(5 objects)", and its fresh clone never held the dropped data. Still open: the Mac's trim line, via the friend's log if possible. _Original note, for the old laptop:_ the 21 dropped commits' data (~80 MB) leaves the laptop's copy, either through "Tidying up…" at the start (if ≥ 100 MB is unreferenced) or the trim's repack at the end. Then check `.git` ≈ the GitHub size (~173 MB). Check the next trim's log line says "(5 objects)" (or the kept commit count), on the laptop and, via the friend's log if possible, the Mac.
    6. ✅ First real snapshot (16:40Z): `world-20261213-1607Z-11da654.bundle`, 110 MB, the world as of the 23:07 session. The snapshots folder holds 2 files, 340 MB of 10 GB (with the full-history backup). Next ones: when the user asks.
    7. Later: watch the size line. If it creeps toward 1 GB with only 5 save points, the world itself is big. Next would be chunk trimming (only once the world is old, DESIGN §9) or fewer save points; a new repo only as the last resort (D-030).
 2. **Mac follow-ups (low priority, it works):**
@@ -208,9 +227,17 @@ _Last updated: 2026-12-15, session 8 (moving Host C to a new laptop, D-034; pack
   - **Lesson:** don't hand-edit the world repo; build `add-player` (step 3).
 - The user's earlier template edit (`online-mode=false`) was reverted at their request on 2026-12-12; the template now defaults to `difficulty=hard`.
 
-## Environment (as of 2026-12-12)
-- **Laptop** (dev machine and current test host, and a **real host** from now on, D-019; 13.7 GB RAM, Ryzen 5 6600HS, battery):
-  - Tailscale name **babel**, `100.83.7.41`, logged in as `pawapetie@…`. Its Wi-Fi LAN IP is `192.168.1.101` (profile Public).
+## Environment (as of 2026-12-12; laptops updated 2026-12-15)
+- **New laptop** (since 2026-12-15, D-034; dev machine and real host, name `Laptop`). ASUS Vivobook 15 (X1504VA), Intel Core 5 120U, **16 GB RAM**, Windows 11 Home Single Language, Wi-Fi only, battery:
+  - Tailscale name **`vivobook`**, **`100.103.254.70`**, logged in as `pawapetie@…`. Its Wi-Fi LAN IP is `192.168.1.124` (profile Public; Tailscale is Private).
+  - JDK: `C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`. `java` on PATH is that Temurin 25, then Oracle's `java8path`; still use full paths.
+  - Data folder `C:\Users\User\MinecraftHandoff\`: `machine_name=Laptop`, `server_xmx=4G`, `show_storage=true`, `eula_accepted=true`, machine_id **`0555285d-…`** (fresh, never copied), Prism not configured (the user plays with Modrinth). Snapshots in `snapshots\`; the old laptop's logs in `state\logs\old-laptop\`.
+  - **Play runs from `C:\mc-handoff`** (Desktop shortcut "Play"); dev folder `C:\Pi\Claude Projects\Minecraft_Server`. Building here changes nothing live; pushing to `mc-handoff` main deploys.
+  - SSH key `~/.ssh/id_ed25519`, **"mc-handoff new laptop"**, `SHA256:3zKnb9FNqqoeXnJvomwTgJcQybVmmjE3aHFnAJ02w/g`, on the Pawapetie account. GitHub's host key is pinned in `known_hosts`.
+  - **Firewall:** a single inbound rule, "Minecraft (Tailscale only)": TCP 25565, program = the JDK's `java.exe`, remote `100.64.0.0/10`, all profiles. Redo it if Java moves to a new folder.
+  - No test-world folder (recreate from `mc-world-test` when needed).
+- **Old laptop (Lenovo), retiring** (D-019 → D-034; 13.7 GB RAM, Ryzen 5 6600HS, battery). Don't press Play there any more:
+  - Tailscale name **babel** in the notes, shown as **`ideapad`** on 2026-12-15; `100.83.7.41`, logged in as `pawapetie@…`. Its Wi-Fi LAN IP is `192.168.1.101` (profile Public).
   - JDK: `C:\Program Files\Eclipse Adoptium\jdk-25.0.5.10002-hotspot`.
   - **Real** data folder `C:\Users\mands\MinecraftHandoff\` (since 2026-12-12): `machine_name=Laptop`, `server_xmx=4G`, `eula_accepted=true`, machine_id `542f9c6d-…`, no overrides. Clone of `mc-world`.
   - **Test** data folder `C:\Users\mands\MinecraftHandoff-test\`: the old one, with `Laptop (dev)`, `world_repo_url=…mc-world-test`, `server_xmx=2G` and its logs. For manual tests: `java -Dhandoff.dataDir=C:\Users\mands\MinecraftHandoff-test -jar dist\mc-handoff.jar …` (Play.cmd always uses the real folder).
@@ -220,7 +247,7 @@ _Last updated: 2026-12-15, session 8 (moving Host C to a new laptop, D-034; pack
   - Tailscale is now on the same tailnet, at `100.73.22.9`. It was first signed into a different account; fixed.
   - It played with TLauncher so far. **From now on the user uses the Modrinth App.**
   - **Not yet set up as a host:** no Git, Java 25, tool clone, SSH key or firewall rule there.
-- **Tailnet devices:** babel (laptop), the desktop, `iphone183` (offline 39 days), and the friend's MacBook (since session 5). The friend `_MrChippy_` is a member; whether the D-028 grants are saved is unknown.
+- **Tailnet devices (2026-12-15):** `vivobook` (new laptop), `ideapad` (old laptop, to be removed), `pawapetie-pc` (the desktop, `100.73.22.9`), `iphone-17` (offline), and the friend's MacBook Air (since session 5). The friend `_MrChippy_` is a member; whether the D-028 grants are saved is unknown.
 - **The friend's MacBook** (Apple Silicon): `machine_name=MacBook`, Prism instance `SharedWorld`, tool clone `~/mc-handoff`. Its RAM and `server_xmx` weren't reported.
 - **GitHub (user Pawapetie):**
   - `mc-handoff` (tool, pushed);

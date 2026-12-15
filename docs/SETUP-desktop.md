@@ -73,7 +73,7 @@ You need a **26.3** profile in the Modrinth App. Plain vanilla is fine until the
 **B. Laptop hosts**
 1. On the **laptop**, press Play. It should download your desktop session and host.
 2. Optional check: press Play on the desktop. It should say the laptop is hosting and show its address.
-3. On the desktop, join **`100.83.7.41`**. Your tower should be there. Add to it, then quit.
+3. On the desktop, join the address the laptop's Play window shows. Your tower should be there. Add to it, then quit.
 4. On the laptop: **Stop & save now** → wait for **✅ Saved to GitHub — safe to leave**.
 
 **C. Desktop hosts again**: as in A. Your additions from the laptop session should be there.
