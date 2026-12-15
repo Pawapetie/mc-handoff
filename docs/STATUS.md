@@ -1,6 +1,24 @@
 # Status
 
-_Last updated: 2026-12-13 ~16:50 UTC, end of session 7 (storage limit: history trim, snapshots, restore, size display; tool 0.4.0, pushed). `mc-world` is FREE at `11da654` (5 save points, ~173 MB). See "Start here"._
+_Last updated: 2026-12-15, session 8 (moving Host C to a new laptop, D-034; packed, not yet set up). `mc-world` is at `3bc8186` ("Session by Laptop: Mon 14 Dec, 00:09 → 01:49"). See "Start here"._
+
+**Session 8, moving to a new laptop (2026-12-15):**
+1. **Why:** the Lenovo laptop (Host C, the dev machine) must be returned within 1–2 weeks. The new laptop already has Java, Git, Docker and Claude Code (same account) and the user's other projects. The user wants "full control" there, and no placing files by hand.
+2. **Checked on the old laptop (read-only):**
+   - The tool repo was fully pushed (`b4d953a`).
+   - The world clone = remote `3bc8186`: clean, no backup branches, no `session.journal`.
+   - Server mods = `pack/mods` (12 jars), so nothing was waiting to publish.
+   - **Only on the old laptop:**
+     - the snapshots: `full-history-20261213-before-first-trim.bundle` 241,000,826 B and `world-20261213-1607Z-11da654.bundle` 115,441,853 B;
+     - Claude's project folder: 13 MB;
+     - the logs: 0.2 MB.
+3. **The user decided (D-034):**
+   - a new SSH key;
+   - the name stays `Laptop`, with a fresh `machine_id` (never copied);
+   - Play from a separate copy `C:\mc-handoff`;
+   - bring over the snapshots, Claude memory + chats, and logs, but not the test-world folder;
+   - one package plus instructions for Claude on the new laptop.
+4. **Packed:** `C:\Users\mands\mc-migration.zip` on the old laptop. Its `CLAUDE.md` is the step-by-step for Claude on the new laptop: what to do with each folder, the key, the clones, `local.properties`, the firewall, a first real session, the checks, the docs, and retiring the old laptop. `SHA256SUMS.txt` covers every file.
 
 **Session 7, the GitHub storage limit (2026-12-13):**
 1. **Problems found** (measured from a fresh bare clone, read-only):
@@ -127,6 +145,16 @@ _Last updated: 2026-12-13 ~16:50 UTC, end of session 7 (storage limit: history t
 5. The user ended the session there ("log it and call it a day").
 
 ## ▶ Start here next session
+0. **Finish moving to the new laptop (D-034, session 8).** Claude on the new laptop follows `CLAUDE.md` inside the unzipped `mc-migration` package. Then:
+   - fill in the new laptop's facts here (Environment) and in CLAUDE.md (Host C);
+   - change `100.83.7.41` in SETUP-desktop.md B3 to "the address Play shows";
+   - update the memory `laptop-build-is-deploy`.
+
+   **Retire the old laptop only after the new one has hosted and published a real session:**
+   - delete GitHub key "mc-handoff laptop";
+   - remove `babel` from the tailnet;
+   - check the lock isn't held by `542f9c6d-…`;
+   - delete its project data (ask first).
 1. **Storage work (session 7, tool 0.4.0): rollout.** The user approved everything on 2026-12-13.
    1. ✅ Full-history backup (see Session 7 item 6).
    2. ✅ The laptop has `show_storage=true`. **The desktop:** the user runs the one-liner at the end of SETUP-desktop.md.
@@ -281,7 +309,7 @@ This is the order agreed with the user on 2026-12-12.
 - **The friend's names**, to replace the placeholders in SETUP-mac.md: GitHub username and Tailscale login (the Java name is known: `_MrChippy_`), plus the user's own Tailscale login as the Users page shows it. Also confirm their Game Pass is PC Game Pass or Ultimate, which includes Java Edition. Prism tells: B4 stops if the account doesn't own Java Edition.
 - Whether `pawapetie` should stay on the player list (the user's account is `payTVgamer`).
 - How much RAM the desktop can give the server.
-- Whether to set up a **separate tool clone for playing on this laptop** (like the desktop's `C:\mc-handoff`), so building here no longer changes what the laptop's Play runs (Session 7 item 7). Offered at the end of session 7, no answer yet.
+- ~~Whether to set up a separate tool clone for playing on the laptop~~ **Answered (D-034):** yes, on the new laptop (`C:\mc-handoff`).
 
 ## Known limitations (by design, for now)
 - **GitHub's own storage can lag behind a trim:** dropped history is unreachable at once, but GitHub deletes it on its own schedule (undocumented). The size shown is what a fresh download weighs (D-030, D-033).
